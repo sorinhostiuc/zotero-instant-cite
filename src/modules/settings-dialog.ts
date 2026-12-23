@@ -295,8 +295,8 @@ export function openSettingsDialog(doc: Document, onClose?: () => void) {
     const libreOfficeDesc = doc.createElement("div");
     libreOfficeDesc.className = "settings-description";
     libreOfficeDesc.textContent =
-      "Install a global keyboard shortcut in LibreOffice that triggers Zotero Add/Edit Citation. " +
-      "Note: LibreOffice loads shortcut changes at startup, so close and reopen LibreOffice after installing.";
+      "Install a keyboard shortcut in LibreOffice Writer that triggers Zotero Add/Edit Citation. " +
+      "Close LibreOffice before installing or removing the shortcut.";
     libreOfficeSection.appendChild(libreOfficeDesc);
 
     const libreOfficeShortcutRow = doc.createElement("div");

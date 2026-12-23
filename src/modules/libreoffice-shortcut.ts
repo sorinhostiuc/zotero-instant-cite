@@ -12,20 +12,21 @@ import { detectPlatform, type InstantCitePlatform } from "./platform";
 
 const LO_COMMAND = "service:org.zotero.integration.ooo.ZoteroOpenOfficeIntegration?addEditCitation";
 const LO_PROFILE_SEGMENTS = ["LibreOffice", "4", "user", "registrymodifications.xcu"];
-const ACCELERATOR_ROOT = "/org.openoffice.Office.Accelerators/PrimaryKeys/Global";
+const PRIMARY_KEYS = "/org.openoffice.Office.Accelerators/PrimaryKeys/";
+const WRITER_MODULE = "com.sun.star.text.TextDocument";
+// Writer's own bindings win over the global ones, and Writer already uses Ctrl+Shift+I
+// (.uno:SelectTextMode), so a global binding would never fire there.
+const WRITER_PATH = `${PRIMARY_KEYS}Modules/org.openoffice.Office.Accelerators:Module['${WRITER_MODULE}']`;
 
-const ITEM_REGEX = /<item\s+oor:path="([^"]+)">([\s\S]*?)<\/item>/g;
-const LEGACY_ACCELERATOR_ITEM_PATH_REGEX = new RegExp(`^${escapeRegExp(ACCELERATOR_ROOT)}/([^/]+)/Command$`);
+const ITEM_REGEX = /<item\s+oor:path="([^"]+)"\s*>([\s\S]*?)<\/item>[ \t]*\r?\n?/g;
+const NODE_REGEX = /<node\s+oor:name="([^"]+)"[^>]*?(?:\/>|>([\s\S]*?)<\/node>)[ \t]*\r?\n?/g;
+const KEY_REGEX = /^(?:[A-Z0-9]|F(?:[1-9]|1\d|2[0-4])|INSERT)$/;
+// Ctrl+letter commands nobody wants to lose in a text document
+const ESSENTIAL_KEYS = new Set([..."ABCFINOPQSUVWXYZ"].map(key => key + "_MOD1"));
 
 interface ParsedShortcut {
   keyName: string;
   accelNodeName: string;
-}
-
-interface AcceleratorNode {
-  name: string;
-  command: string;
-  legacy: boolean;
 }
 
 interface RegistryRewriteResult {
@@ -50,10 +51,6 @@ function decodeXml(value: string): string {
     .replace(/&gt;/g, ">")
     .replace(/&lt;/g, "<")
     .replace(/&amp;/g, "&");
-}
-
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
 function normalizeKeyToken(token: string): string {
@@ -97,89 +94,43 @@ function buildShortcutPieces(
     pieces.slice(0, -1).map(piece => normalizeModifierToken(piece, platform)),
   );
 
+  if (!KEY_REGEX.test(keyName)) {
+    throw new Error("Unsupported key in shortcut: " + keyPart + ". Use a letter, a digit, Insert or F1 to F24.");
+  }
+  const isFunctionKey = /^F\d/.test(keyName);
+  if (!isFunctionKey && [...modifiers].every(modifier => modifier === "SHIFT")) {
+    throw new Error("Invalid shortcut: " + shortcut + ". Add Ctrl, Cmd or Alt.");
+  }
+
   const orderedParts = [keyName];
   for (const modifier of ["SHIFT", "MOD1", "MOD2", "MOD3"] as const) {
     if (modifiers.has(modifier)) orderedParts.push(modifier);
   }
 
+  if (ESSENTIAL_KEYS.has(orderedParts.join("_"))) {
+    throw new Error("Shortcut " + shortcut + " is a basic LibreOffice command. Choose another one, for example Ctrl+Shift+I.");
+  }
+
   return { keyName, parts: orderedParts };
 }
 
-function getItemPathFromShortcut(shortcut: string): string {
-  void shortcut;
-  return ACCELERATOR_ROOT;
-}
-
 function buildItemXml(shortcut: string, command: string, platform: InstantCitePlatform): string {
-  const parsed = parseLibreOfficeShortcut(shortcut, platform);
-  return [
-    `<item oor:path="${ACCELERATOR_ROOT}">`,
-    `  <node oor:name="${parsed.accelNodeName}" oor:op="replace">`,
-    `    <prop oor:name="Command"><value xml:lang="en-US">${escapeXml(command)}</value></prop>`,
-    "  </node>",
-    "</item>",
-  ].join("\n");
+  const { accelNodeName } = parseLibreOfficeShortcut(shortcut, platform);
+  return `<item oor:path="${WRITER_PATH}"><node oor:name="${accelNodeName}" oor:op="replace">`
+    + `<prop oor:name="Command" oor:op="fuse"><value xml:lang="en-US">${escapeXml(command)}</value></prop></node></item>`;
 }
 
-function parseRegistryItems(xml: string): Array<{
-  start: number;
-  end: number;
-  path: string;
-  block: string;
-  kind: "other" | "accelerator" | "legacy-accelerator";
-  nodes: AcceleratorNode[];
-}> {
-  const items: Array<{
-    start: number;
-    end: number;
-    path: string;
-    block: string;
-    kind: "other" | "accelerator" | "legacy-accelerator";
-    nodes: AcceleratorNode[];
-  }> = [];
-
-  ITEM_REGEX.lastIndex = 0;
-  for (const match of xml.matchAll(ITEM_REGEX)) {
-    const start = match.index ?? 0;
-    const block = match[0];
-    const end = start + block.length;
-    const path = match[1];
-
-    if (path === ACCELERATOR_ROOT) {
-      const nodes: AcceleratorNode[] = [];
-      const nodeRegex = /<node\s+oor:name="([^"]+)"(?:\s+oor:op="[^"]+")?>([\s\S]*?)<\/node>/g;
-      for (const nodeMatch of match[2].matchAll(nodeRegex)) {
-        const nodeName = nodeMatch[1];
-        const inner = nodeMatch[2];
-        const commandPropMatch = inner.match(/<prop\s+oor:name="Command"[^>]*(?:\/>|>([\s\S]*?)<\/prop>)/i);
-        let command = "";
-        if (commandPropMatch && commandPropMatch[1]) {
-          const valueMatch = commandPropMatch[1].match(/<value(?:\s+xml:lang="[^"]*")?>([\s\S]*?)<\/value>/i);
-          command = valueMatch ? decodeXml(valueMatch[1].trim()) : "";
-        }
-        nodes.push({ name: nodeName, command, legacy: false });
-      }
-
-      items.push({ start, end, path, block, kind: "accelerator", nodes });
-      continue;
-    }
-
-    const legacyMatch = path.match(LEGACY_ACCELERATOR_ITEM_PATH_REGEX);
-    if (legacyMatch) {
-      const nodes: AcceleratorNode[] = [];
-      const valueMatch = match[2].match(/<value(?:\s+xml:lang="[^"]*")?>([\s\S]*?)<\/value>/i);
-      const command = valueMatch ? decodeXml(valueMatch[1].trim()) : "";
-      nodes.push({ name: legacyMatch[1], command, legacy: true });
-      items.push({ start, end, path, block, kind: "legacy-accelerator", nodes });
-      continue;
-    }
-
-    items.push({ start, end, path, block, kind: "other", nodes: [] });
-  }
-
-  return items;
+function readCommands(xml: string): string[] {
+  return [...xml.matchAll(/<value[^>]*>([\s\S]*?)<\/value>/g)]
+    .map(match => decodeXml(match[1].trim()))
+    .filter(Boolean);
 }
 
+/**
+ * Only our own bindings are added or removed; every other byte of the profile stays as it was.
+ * LibreOffice stores a binding either as a <node> in the item of its scope, or as an item
+ * whose path ends in the key: .../Global/I_SHIFT_MOD1/Command or ...:Key['I_SHIFT_MOD1']/Command.
+ */
 function rewriteRegistryXml(
   xml: string,
   shortcut: string,
@@ -187,123 +138,62 @@ function rewriteRegistryXml(
   mode: "install" | "uninstall",
   platform: InstantCitePlatform,
 ): RegistryRewriteResult {
-  const closingTag = "</oor:items>";
-  const closingIndex = xml.lastIndexOf(closingTag);
+  const closingIndex = xml.lastIndexOf("</oor:items>");
   if (closingIndex === -1) {
     throw new Error("LibreOffice registry file is malformed.");
   }
 
-  const before = xml.slice(0, closingIndex);
-  const after = xml.slice(closingIndex);
-  const items = parseRegistryItems(before);
-  const targetNodeName = parseLibreOfficeShortcut(shortcut, platform).accelNodeName;
-  const nodesByName = new Map<string, AcceleratorNode>();
-  const nodeOrder: string[] = [];
-  let acceleratorSeen = false;
-  let semanticChanged = false;
-  let targetConflict: string | undefined;
-  let targetSeen = false;
+  const target = mode === "install" ? parseLibreOfficeShortcut(shortcut, platform).accelNodeName : "";
+  let conflict: string | undefined;
+  let removed = 0;
+  let inPlace = 0;
 
-  for (const item of items) {
-    if (item.kind === "other") {
-      continue;
+  /** Returns true when the binding is ours and has to go. */
+  const isOurs = (scope: string, key: string, commands: string[]): boolean => {
+    if (commands.includes(command)) {
+      removed++;
+      if (scope === WRITER_MODULE && key === target) inPlace++;
+      return true;
     }
-
-    acceleratorSeen = true;
-
-    if (item.kind === "legacy-accelerator") {
-      semanticChanged = true;
+    if (key === target && commands.length && (scope === "Global" || scope === WRITER_MODULE)) {
+      conflict = commands[0];
     }
-
-    for (const node of item.nodes) {
-      if (!nodesByName.has(node.name)) {
-        nodeOrder.push(node.name);
-      }
-
-      if (node.name === targetNodeName) {
-        targetSeen = true;
-
-        if (mode === "install" && node.command && node.command !== command) {
-          targetConflict = node.command;
-          continue;
-        }
-
-        if (mode === "uninstall") {
-          if (node.command === command) {
-            semanticChanged = true;
-            continue;
-          }
-          nodesByName.set(node.name, { name: node.name, command: node.command, legacy: false });
-          continue;
-        }
-
-        if (node.command !== command) {
-          semanticChanged = true;
-        }
-        nodesByName.set(node.name, { name: node.name, command, legacy: false });
-        continue;
-      }
-
-      if (mode === "install" && node.command === command) {
-        semanticChanged = true;
-        continue;
-      }
-
-      nodesByName.set(node.name, { name: node.name, command: node.command, legacy: false });
-    }
-  }
-
-  if (targetConflict) {
-    return {
-      xml,
-      changed: false,
-      conflict: "Shortcut " + shortcut + " is already bound to " + targetConflict + ".",
-    };
-  }
-
-  if (mode === "install" && !targetSeen) {
-    semanticChanged = true;
-    if (!nodesByName.has(targetNodeName)) {
-      nodeOrder.push(targetNodeName);
-    }
-    nodesByName.set(targetNodeName, { name: targetNodeName, command, legacy: false });
-  }
-
-  if (!semanticChanged) {
-    return {
-      xml,
-      changed: false,
-    };
-  }
-
-  const rebuiltNodes = nodeOrder
-    .filter(nodeName => nodesByName.has(nodeName))
-    .map(nodeName => nodesByName.get(nodeName)!)
-    .map(node => `  <node oor:name="${node.name}" oor:op="replace"><prop oor:name="Command"><value xml:lang="en-US">${escapeXml(node.command)}</value></prop></node>`)
-    .join("\n");
-
-  let rebuilt = "";
-  let cursor = 0;
-  for (const item of items) {
-    rebuilt += before.slice(cursor, item.start);
-    if (item.kind === "other") {
-      rebuilt += item.block;
-    }
-    cursor = item.end;
-  }
-  rebuilt += before.slice(cursor);
-
-  if (rebuiltNodes) {
-    if (rebuilt && !rebuilt.endsWith("\n")) {
-      rebuilt += "\n";
-    }
-    rebuilt += `<item oor:path="${ACCELERATOR_ROOT}">\n${rebuiltNodes}\n</item>\n`;
-  }
-
-  return {
-    xml: rebuilt + after,
-    changed: true,
+    return false;
   };
+
+  const cleaned = xml.slice(0, closingIndex).replace(ITEM_REGEX, (block: string, rawPath: string, body: string) => {
+    const path = decodeXml(rawPath);
+    if (!path.startsWith(PRIMARY_KEYS)) return block;
+    const segments = path.slice(PRIMARY_KEYS.length).split("/")
+      .map(segment => segment.match(/\['([^']+)'\]$/)?.[1] ?? segment);
+    const scope = segments[0] === "Modules" ? segments[1] : segments[0];
+    const key = segments[segments[0] === "Modules" ? 2 : 1];
+    if (!scope) return block;
+
+    if (key) return isOurs(scope, key, readCommands(body)) ? "" : block;
+
+    const before = removed;
+    const kept = body.replace(NODE_REGEX, (node: string, name: string, inner = "") =>
+      isOurs(scope, name, readCommands(inner)) ? "" : node);
+    if (removed === before) return block;
+    return kept.trim() ? block.replace(body, () => kept) : "";
+  });
+
+  if (conflict) {
+    return {
+      xml,
+      changed: false,
+      conflict: "Shortcut " + shortcut + " is already bound to " + conflict + ".",
+    };
+  }
+  if (mode === "uninstall" ? removed === 0 : removed === 1 && inPlace === 1) {
+    return { xml, changed: false };
+  }
+
+  const added = mode === "install"
+    ? (/\n\s*$/.test(cleaned) ? "" : "\n") + buildItemXml(shortcut, command, platform) + "\n"
+    : "";
+  return { xml: cleaned + added + xml.slice(closingIndex), changed: true };
 }
 
 export function getLibreOfficeProfileCandidates(
@@ -351,18 +241,9 @@ async function readFirstProfile(candidates: string[]): Promise<{ path: string; c
   return null;
 }
 
+/** Written to a temporary file first, so a failure cannot leave a half-written profile. */
 async function writeProfileFile(path: string, contents: string): Promise<void> {
-  await Zotero.File.putContentsAsync(path, contents);
-}
-
-async function backupProfileFile(path: string, backupPath: string): Promise<void> {
-  const contents = await readProfileFile(path);
-  await writeProfileFile(backupPath, contents);
-}
-
-async function restoreProfileFile(path: string, backupPath: string): Promise<void> {
-  const contents = await readProfileFile(backupPath);
-  await writeProfileFile(path, contents);
+  await IOUtils.writeUTF8(path, contents, { tmpPath: path + ".instantcite.tmp" });
 }
 
 async function runPowerShell(script: string, resultFileName: string): Promise<string> {
@@ -388,6 +269,7 @@ async function runPowerShell(script: string, resultFileName: string): Promise<st
   const psPath = PathUtils.join(winDir, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
   const args = [
     "-NoProfile",
+    "-WindowStyle", "Hidden",
     "-ExecutionPolicy", "Bypass",
     "-File", scriptPath,
   ];
@@ -406,86 +288,55 @@ async function runPowerShell(script: string, resultFileName: string): Promise<st
   }
 }
 
-async function closeLibreOfficeWindows(): Promise<void> {
-  const tempDir = Zotero.getTempDirectory().path;
-  const resultPath = PathUtils.join(tempDir, "instantcite_libreoffice_close_result.txt");
-  const resultFile = resultPath.replace(/\\/g, "\\\\");
-
-  const result = await runPowerShell(`
+/** PowerShell script that reports whether LibreOffice is running. */
+export function buildLibreOfficeCheckScript(resultPath: string): string {
+  return `
 $ErrorActionPreference = 'Stop'
-$resultFile = "${resultFile}"
+$resultFile = '${resultPath.replace(/'/g, "''")}'
 try {
-    $processes = Get-Process soffice, soffice.bin -ErrorAction SilentlyContinue
-    foreach ($p in $processes) {
-        try { [void]$p.CloseMainWindow() } catch {}
+    $running = @(Get-Process -Name soffice, soffice.bin -ErrorAction SilentlyContinue).Count -gt 0
+    $answer = if ($running) { 'RUNNING' } else { 'STOPPED' }
+    [IO.File]::WriteAllText($resultFile, $answer)
+} catch {
+    [IO.File]::WriteAllText($resultFile, 'ERROR|' + $_.Exception.Message)
+}
+`;
+}
+
+async function isLibreOfficeRunning(platform: InstantCitePlatform): Promise<boolean> {
+  if (platform === "windows") {
+    const resultFileName = "instantcite_libreoffice_check_result.txt";
+    const resultPath = PathUtils.join(Zotero.getTempDirectory().path, resultFileName);
+    const result = await runPowerShell(buildLibreOfficeCheckScript(resultPath), resultFileName);
+    if (result === "RUNNING") return true;
+    if (result === "STOPPED") return false;
+    throw new Error(result.replace(/^ERROR\|/, ""));
+  }
+
+  for (const name of ["soffice", "soffice.bin"]) {
+    try {
+      // pgrep exits with status 1 when nothing matches
+      if (await Zotero.Utilities.Internal.exec("/usr/bin/pgrep", ["-x", name]) === true) return true;
+    } catch {
+      // not running
     }
-    Start-Sleep -Seconds 3
-    $leftover = Get-Process soffice, soffice.bin -ErrorAction SilentlyContinue
-    if ($leftover) {
-        $leftover | Stop-Process -Force
-        Start-Sleep -Seconds 1
-    }
-    $stillRunning = Get-Process soffice, soffice.bin -ErrorAction SilentlyContinue
-    if ($stillRunning) {
-        throw "LibreOffice is still running."
-    }
-"SUCCESS" | Out-File -FilePath $resultFile -Encoding utf8 -NoNewline
+  }
+  return false;
 }
 
-async function delay(ms: number): Promise<void> {
-  await new Promise<void>(resolve => setTimeout(resolve, ms));
-}
-
-async function closeLibreOfficeMac(): Promise<void> {
-  const script = [
-    'tell application "System Events" to set libreOfficeRunning to exists process "LibreOffice"',
-    'if libreOfficeRunning then tell application "LibreOffice" to quit',
-  ].join("\n");
-  try {
-    await Zotero.Utilities.Internal.exec("/usr/bin/osascript", ["-e", script]);
-    await delay(1000);
-  } catch (err: any) {
-    throw new Error("Could not close LibreOffice on macOS: " + (err?.message || err));
+/**
+ * LibreOffice rewrites its profile when it exits, which would undo the change. It is never
+ * closed from here: it may hold unsaved documents.
+ */
+async function requireLibreOfficeClosed(platform: InstantCitePlatform): Promise<void> {
+  if (await isLibreOfficeRunning(platform)) {
+    throw new Error("LibreOffice is open. Save your documents, close LibreOffice completely " +
+      "(also its Quickstarter icon near the clock), then try again.");
   }
 }
 
-async function closeLibreOfficeLinux(): Promise<void> {
-  try {
-    await Zotero.Utilities.Internal.exec("/usr/bin/pkill", ["-TERM", "-x", "soffice.bin"]);
-  } catch {
-    // pkill exits with status 1 when no matching process exists.
-  }
-  try {
-    await Zotero.Utilities.Internal.exec("/usr/bin/pkill", ["-TERM", "-x", "soffice"]);
-  } catch {
-    // pkill exits with status 1 when no matching process exists.
-  }
-  await delay(1000);
-}
-
-async function closeLibreOffice(platform: InstantCitePlatform): Promise<void> {
-  if (platform === "windows") return closeLibreOfficeWindows();
-  if (platform === "macos") return closeLibreOfficeMac();
-  if (platform === "linux") return closeLibreOfficeLinux();
-  throw new Error("LibreOffice shortcut setup is not supported on this operating system.");
-}
-catch {
-    $msg = $_.Exception.Message
-"ERROR|$msg" | Out-File -FilePath $resultFile -Encoding utf8 -NoNewline
-}
-`, "instantcite_libreoffice_close_result.txt");
-
-  if (!result.startsWith("SUCCESS")) {
-    const message = result.split("|").slice(1).join("|") || result;
-    throw new Error(message);
-  }
-}
-
-function getShortcutsFileTempPaths(): { backupPath: string } {
-  const tempDir = Zotero.getTempDirectory().path;
-  return {
-    backupPath: PathUtils.join(tempDir, "instantcite_libreoffice_registrymodifications_backup.xcu"),
-  };
+function errorText(err: unknown): string {
+  return (err as Error)?.message || String(err);
 }
 
 /** Parse a shortcut string like "Ctrl+Shift+I" into LibreOffice accelerator parts. */
@@ -500,9 +351,9 @@ export function parseLibreOfficeShortcut(
   };
 }
 
-/** Build the LibreOffice registry path for the requested shortcut. */
-export function buildLibreOfficeAcceleratorItemPath(shortcut: string): string {
-  return getItemPathFromShortcut(shortcut);
+/** LibreOffice registry path that holds the binding. */
+export function buildLibreOfficeAcceleratorItemPath(): string {
+  return WRITER_PATH;
 }
 
 /** Build the XML item used in registrymodifications.xcu for a shortcut binding. */
@@ -534,11 +385,11 @@ export function getLibreOfficeCommand(): string {
 export function getLibreOfficeManualInstructions(shortcut = getDefaultLibreOfficeShortcut()): string {
   return `Manual installation:
 
-1. Open LibreOffice
+1. Open LibreOffice Writer
 2. Go to Tools → Customize → Keyboard
-3. In Category, choose LibreOffice to make it available in all components
+3. At the top right, choose Writer (a LibreOffice-wide shortcut loses to Writer's own)
 4. Search for the Zotero Add/Edit Citation command
-5. Press ${shortcut} and click Modify/Assign
+5. Select ${shortcut} in the shortcut list, then click Assign (Modify in older versions)
 
 Command:
 ${LO_COMMAND}`;
@@ -557,72 +408,37 @@ export async function installLibreOfficeShortcut(shortcut = getPref<string>("lib
 
   try {
     parseLibreOfficeShortcut(shortcut, platform);
-  } catch (err) {
-    return { success: false, message: String(err), showManual: true };
-  }
+    await requireLibreOfficeClosed(platform);
 
-  const profileCandidates = getRuntimeProfileCandidates(platform);
-  const { backupPath } = getShortcutsFileTempPaths();
-  let profilePath: string | undefined;
-  let backedUp = false;
-
-  try {
-    await closeLibreOffice(platform);
-
+    const profileCandidates = getRuntimeProfileCandidates(platform);
     const profile = await readFirstProfile(profileCandidates);
     if (!profile) {
       return {
         success: false,
-        message: "Could not find a LibreOffice profile. Searched:\n" + profileCandidates.join("\n"),
+        message: "Could not find a LibreOffice profile. Open LibreOffice once, close it and try again. Searched:\n" + profileCandidates.join("\n"),
         showManual: true,
       };
     }
-    profilePath = profile.path;
 
-    await backupProfileFile(profilePath, backupPath);
-    backedUp = true;
     const result = rewriteLibreOfficeRegistryXml(profile.contents, shortcut, LO_COMMAND, "install", platform);
-
     if (result.conflict) {
       return { success: false, message: "Installation failed: " + result.conflict, showManual: true };
     }
-
-    if (!result.changed) {
-      setPref("libreOfficeShortcut", shortcut);
-      return {
-        success: true,
-        message: "LibreOffice shortcut " + shortcut + " is already installed.",
-      };
+    if (result.changed) {
+      await writeProfileFile(profile.path, result.xml);
     }
-
-    await writeProfileFile(profilePath, result.xml);
     setPref("libreOfficeShortcut", shortcut);
-    try {
-      await IOUtils.remove(backupPath);
-    } catch {
-      // ignore
-    }
 
     return {
       success: true,
-      message: "Keyboard shortcut " + shortcut + " installed in LibreOffice!\n\n" +
-        "The shortcut now triggers Zotero's LibreOffice Add/Edit Citation command.\n" +
-        "Restart LibreOffice if it was open during installation.",
+      message: result.changed
+        ? "Keyboard shortcut " + shortcut + " installed in LibreOffice Writer!\n\n" +
+          "It works the next time you open Writer. If nothing happens there, install Zotero's " +
+          "LibreOffice add-in from Zotero Settings → Cite → Word Processors."
+        : "LibreOffice shortcut " + shortcut + " is already installed.",
     };
   } catch (err) {
-    if (profilePath && backedUp) {
-      try {
-        await restoreProfileFile(profilePath, backupPath);
-      } catch {
-        // Ignore restore failures here; the original error is more useful.
-      }
-    }
-
-    return {
-      success: false,
-      message: "Installation failed: " + err,
-      showManual: true,
-    };
+    return { success: false, message: "Installation failed: " + errorText(err), showManual: true };
   }
 }
 
@@ -636,51 +452,21 @@ export async function uninstallLibreOfficeShortcut(): Promise<{
     return { success: false, message: "LibreOffice shortcut removal is not supported on this operating system." };
   }
 
-  const shortcut = getPref<string>("libreOfficeShortcut") || getDefaultLibreOfficeShortcut();
-  const profileCandidates = getRuntimeProfileCandidates(platform);
-  const { backupPath } = getShortcutsFileTempPaths();
-  let profilePath: string | undefined;
-  let backedUp = false;
-
   try {
-    await closeLibreOffice(platform);
+    await requireLibreOfficeClosed(platform);
 
-    const profile = await readFirstProfile(profileCandidates);
+    const profile = await readFirstProfile(getRuntimeProfileCandidates(platform));
     if (!profile) {
       return { success: true, message: "No LibreOffice profile was found, so there was nothing to remove." };
     }
-    profilePath = profile.path;
 
-    await backupProfileFile(profilePath, backupPath);
-    backedUp = true;
-    const result = rewriteLibreOfficeRegistryXml(profile.contents, shortcut, LO_COMMAND, "uninstall", platform);
-
+    const result = rewriteLibreOfficeRegistryXml(profile.contents, "", LO_COMMAND, "uninstall", platform);
     if (!result.changed) {
-      try {
-        await IOUtils.remove(backupPath);
-      } catch {
-        // ignore
-      }
       return { success: true, message: "No InstantCite shortcut was found in LibreOffice." };
     }
-
-    await writeProfileFile(profilePath, result.xml);
-    try {
-      await IOUtils.remove(backupPath);
-    } catch {
-      // ignore
-    }
-
+    await writeProfileFile(profile.path, result.xml);
     return { success: true, message: "LibreOffice shortcut removed successfully." };
   } catch (err) {
-    if (profilePath && backedUp) {
-      try {
-        await restoreProfileFile(profilePath, backupPath);
-      } catch {
-        // Ignore restore failures here; the original error is more useful.
-      }
-    }
-
-    return { success: false, message: "Removal failed: " + err };
+    return { success: false, message: "Removal failed: " + errorText(err) };
   }
 }

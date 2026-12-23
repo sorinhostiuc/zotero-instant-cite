@@ -16,6 +16,8 @@ export default defineConfig({
   namespace: pkg.config.addonRef,
   source: ["src", "addon"],
   dist: ".scaffold/build",
+  // The default points to a "release" tag that this repository does not have
+  updateURL: "https://github.com/sorinhostiuc/zotero-instant-cite/releases/latest/download/update.json",
   build: {
     assets: "addon/**/*.*",
     define: {

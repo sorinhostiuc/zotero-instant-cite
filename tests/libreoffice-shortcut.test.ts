@@ -1,15 +1,20 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   buildLibreOfficeAcceleratorItemPath,
   buildLibreOfficeAcceleratorItemXml,
+  buildLibreOfficeCheckScript,
   getLibreOfficeCommand,
   getLibreOfficeManualInstructions,
   getLibreOfficeProfileCandidates,
+  installLibreOfficeShortcut,
   parseLibreOfficeShortcut,
   rewriteLibreOfficeRegistryXml,
+  uninstallLibreOfficeShortcut,
 } from "../src/modules/libreoffice-shortcut";
 
 const LO_COMMAND = getLibreOfficeCommand();
+
+const WRITER = "/org.openoffice.Office.Accelerators/PrimaryKeys/Modules/org.openoffice.Office.Accelerators:Module['com.sun.star.text.TextDocument']";
 
 const baseRegistry = `<?xml version="1.0" encoding="UTF-8"?>
 <oor:items xmlns:oor="http://openoffice.org/2001/registry" xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
@@ -48,15 +53,13 @@ describe("LibreOffice shortcut helpers", () => {
     ]);
   });
 
-  it("builds the global accelerator path for LibreOffice", () => {
-    expect(buildLibreOfficeAcceleratorItemPath("Ctrl+Shift+I")).toBe(
-      "/org.openoffice.Office.Accelerators/PrimaryKeys/Global",
-    );
+  it("binds in Writer, whose own shortcuts win over the global ones", () => {
+    expect(buildLibreOfficeAcceleratorItemPath()).toBe(WRITER);
   });
 
   it("builds the accelerator XML item for the Zotero command", () => {
     const xml = buildLibreOfficeAcceleratorItemXml("Ctrl+Shift+I", LO_COMMAND);
-    expect(xml).toContain('oor:path="/org.openoffice.Office.Accelerators/PrimaryKeys/Global"');
+    expect(xml).toContain(`oor:path="${WRITER}"`);
     expect(xml).toContain('oor:name="I_SHIFT_MOD1"');
     expect(xml).toContain(LO_COMMAND);
   });
@@ -66,7 +69,7 @@ describe("LibreOffice shortcut helpers", () => {
 
     expect(result.conflict).toBeUndefined();
     expect(result.changed).toBe(true);
-    expect(result.xml).toContain('oor:path="/org.openoffice.Office.Accelerators/PrimaryKeys/Global"');
+    expect(result.xml).toContain(`oor:path="${WRITER}"`);
     expect(result.xml).toContain('oor:name="I_SHIFT_MOD1"');
     expect(result.xml).toContain(LO_COMMAND);
     expect(result.xml).not.toContain('oor:name="Z_MOD1"');
@@ -80,9 +83,9 @@ describe("LibreOffice shortcut helpers", () => {
     const result = rewriteLibreOfficeRegistryXml(xml, "Ctrl+Shift+I", LO_COMMAND, "install");
 
     expect(result.changed).toBe(true);
-    expect(result.xml).toContain('oor:path="/org.openoffice.Office.Accelerators/PrimaryKeys/Global"');
+    expect(result.xml).toContain(`oor:path="${WRITER}"`);
     expect(result.xml).toContain('oor:name="I_SHIFT_MOD1"');
-    expect(result.xml).not.toContain('/Command"><value xml:lang="en-US">');
+    expect(result.xml).not.toContain('Global/I_SHIFT_MOD1/Command"><value xml:lang="en-US">');
   });
 
   it("refuses to overwrite a different command bound to the same shortcut", () => {
@@ -118,5 +121,83 @@ describe("LibreOffice shortcut helpers", () => {
     const text = getLibreOfficeManualInstructions("Ctrl+Shift+I");
     expect(text).toContain("Tools → Customize → Keyboard");
     expect(text).toContain(LO_COMMAND);
+  });
+
+  it("leaves every other byte of the profile alone and undoes itself", () => {
+    const other = `<item oor:path="${WRITER}"><node oor:name="K_MOD1" oor:op="remove"/><node oor:name="J_MOD1" oor:op="replace"><prop oor:name="Command"><value xml:lang="en-US">.uno:A</value><value xml:lang="ro">.uno:B</value></prop></node></item>\n`;
+    const xml = baseRegistry.replace(/ *<node oor:name="Z_MOD1".*\n/, "").replace("</oor:items>", other + "</oor:items>");
+    const installed = rewriteLibreOfficeRegistryXml(xml, "Ctrl+Shift+I");
+    expect(installed.xml).toContain(other);
+    expect(rewriteLibreOfficeRegistryXml(installed.xml, "Ctrl+Shift+I").changed).toBe(false);
+    expect(rewriteLibreOfficeRegistryXml(installed.xml, "", LO_COMMAND, "uninstall").xml).toBe(xml);
+  });
+
+  it("recognises the per-key form LibreOffice writes itself", () => {
+    const item = (command: string) => baseRegistry.replace("</oor:items>",
+      `<item oor:path="${WRITER}/org.openoffice.Office.Accelerators:Key['I_SHIFT_MOD1']/Command"><value xml:lang="en-US">${command}</value></item>\n</oor:items>`);
+    expect(rewriteLibreOfficeRegistryXml(item(".uno:Mine"), "Ctrl+Shift+I").conflict).toContain(".uno:Mine");
+    expect(rewriteLibreOfficeRegistryXml(item(LO_COMMAND), "", LO_COMMAND, "uninstall").xml).not.toContain(LO_COMMAND);
+  });
+
+  it("rejects shortcuts that would break typing or basic commands", () => {
+    for (const bad of ["Shift+I", "Ctrl+S", "Ctrl+Foo", "Ctrl+Shift", "I"]) {
+      expect(() => parseLibreOfficeShortcut(bad, "windows"), bad).toThrow();
+    }
+    expect(parseLibreOfficeShortcut("Ctrl+Alt+I", "windows").accelNodeName).toBe("I_MOD1_MOD2");
+    expect(parseLibreOfficeShortcut("Shift+F9", "windows").accelNodeName).toBe("F9_SHIFT");
+  });
+
+  it("never closes or kills LibreOffice", () => {
+    expect(buildLibreOfficeCheckScript("C:\\it's\\r.txt")).toContain("'C:\\it''s\\r.txt'");
+    expect(buildLibreOfficeCheckScript("x")).not.toMatch(/Stop-Process|CloseMainWindow/);
+  });
+});
+
+describe("LibreOffice shortcut installation", () => {
+  const files = new Map<string, string>();
+  const profile = "C:/Roaming/LibreOffice/4/user/registrymodifications.xcu";
+  let state = "STOPPED";
+  const g = globalThis as any;
+  const saved = { Zotero: g.Zotero, Services: g.Services, Components: g.Components, PathUtils: g.PathUtils, IOUtils: g.IOUtils };
+
+  beforeEach(() => {
+    files.clear();
+    files.set(profile, baseRegistry);
+    state = "STOPPED";
+    const prefs = new Map<string, unknown>();
+    g.Components = { interfaces: {} };
+    g.Services = { dirsvc: { get: (name: string) => ({ path: name === "AppData" ? "C:/Roaming" : "C:/" + name }) }, appinfo: { OS: "WINNT" } };
+    g.PathUtils = { join: (...parts: string[]) => parts.join("/") };
+    g.IOUtils = {
+      remove: vi.fn(async (path: string) => { files.delete(path); }),
+      writeUTF8: vi.fn(async (path: string, text: string) => { files.set(path, text); }),
+    };
+    g.Zotero = {
+      isWin: true, log: () => {}, debug: () => {},
+      Prefs: { get: (k: string) => prefs.get(k), set: (k: string, v: unknown) => prefs.set(k, v) },
+      getTempDirectory: () => ({ path: "C:/tmp" }),
+      File: {
+        getContentsAsync: async (path: string) => { if (!files.has(path)) throw new Error("missing"); return files.get(path); },
+        putContentsAsync: async (path: string, text: string) => { files.set(path, text); },
+      },
+      Utilities: { Internal: { exec: async () => { files.set("C:/tmp/instantcite_libreoffice_check_result.txt", state); return true; } } },
+    };
+  });
+  afterEach(() => { Object.assign(g, saved); });
+
+  it("installs and removes the shortcut", async () => {
+    const installed = await installLibreOfficeShortcut("Ctrl+Shift+I");
+    expect(installed.message).toContain("installed in LibreOffice Writer");
+    expect(files.get(profile)).toContain(`oor:path="${WRITER}"`);
+    expect((await uninstallLibreOfficeShortcut()).success).toBe(true);
+    expect(files.get(profile)).not.toContain(LO_COMMAND);
+  });
+
+  it("asks the user to close LibreOffice and changes nothing while it runs", async () => {
+    state = "RUNNING";
+    const result = await installLibreOfficeShortcut("Ctrl+Shift+I");
+    expect(result.success).toBe(false);
+    expect(result.message).toContain("LibreOffice is open");
+    expect(files.get(profile)).toBe(baseRegistry);
   });
 });
