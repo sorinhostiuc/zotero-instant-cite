@@ -26,6 +26,7 @@ import { searchEuropePMC } from "./api/europepmc";
 import { addToZotero } from "./zotero-bridge";
 import { titleSimilarity } from "./utils/deduplicator";
 import {
+  authorsAgree,
   europePmcDoiQuery,
   isWellFormedDoi,
   normalizeDoi,
@@ -304,18 +305,18 @@ async function resolveSingleDoi(doi: string): Promise<PaperResult | null> {
 }
 
 /** Find the article the item's title describes, so its real DOI can be read off. */
-async function findByTitle(title: string): Promise<PaperResult | null> {
+async function findByTitle(title: string, creators: any[]): Promise<PaperResult | null> {
   if (title.length < 15) return null;
-  const query = title.slice(0, 100).replace(/[^\w\s]/g, " ").replace(/\s+/g, " ").trim();
+  const query = title.slice(0, 100).replace(/[^\p{L}\p{N}\s]/gu, " ").replace(/\s+/g, " ").trim();
 
   try {
     const resp = await searchCrossRef({ query, maxResults: 5 });
-    const best = bestTitleMatch(title, resp.results);
+    const best = bestTitleMatch(title, resp.results.filter(r => authorsAgree(creators, r.authors)));
     if (best) return best;
   } catch { /* try Europe PMC */ }
   try {
     const resp = await searchEuropePMC({ query, maxResults: 5 });
-    return bestTitleMatch(title, resp.results);
+    return bestTitleMatch(title, resp.results.filter(r => authorsAgree(creators, r.authors)));
   } catch { /* nothing found */ }
   return null;
 }
@@ -370,7 +371,7 @@ export async function scanLibraryForDoiIssues(opts: ScanOptions = {}): Promise<D
     if (cancelled()) return findings;
     const record = resolved.get(c.itemId) ?? null;
     const verdict = classifyDoiCheck(c.title, c.doi, record);
-    const titleMatch = await findByTitle(c.title);
+    const titleMatch = await findByTitle(c.title, c.item.getCreators?.() ?? []);
     const plan = planDoiFix({ verdict, oldDoi: c.doi, resolved: record, titleMatch });
 
     if (plan) {

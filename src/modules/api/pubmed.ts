@@ -100,12 +100,13 @@ function parsePubMedXMLDoc(doc: Document): PaperResult[] {
 
     // Volume, issue, pages
     const journalIssue = article.querySelector("JournalIssue");
-    const volume = journalIssue?.getAttribute("Volume") ?? undefined;
-    const issue = journalIssue?.getAttribute("Issue") ?? undefined;
+    const volume = journalIssue?.querySelector("Volume")?.textContent || undefined;
+    const issue = journalIssue?.querySelector("Issue")?.textContent || undefined;
     const pages = article.querySelector("Pagination MedlinePgn")?.textContent ?? undefined;
 
     // DOI
-    const idNodes = article.querySelectorAll("ArticleIdList ArticleId");
+    // Only the article's own ids: each cited reference carries an ArticleIdList too.
+    const idNodes = article.querySelectorAll("PubmedData > ArticleIdList > ArticleId");
     let doi: string | undefined;
     for (const idNode of idNodes) {
       if (idNode.getAttribute("IdType") === "doi") {

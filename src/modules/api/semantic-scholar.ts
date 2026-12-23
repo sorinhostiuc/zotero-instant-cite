@@ -48,7 +48,7 @@ export async function searchSemanticScholar(options: SearchOptions): Promise<Sea
       title: paper.title ?? "",
       authors,
       year: paper.year ?? 0,
-      journal: paper.venue ?? journalInfo.name ?? "",
+      journal: paper.venue || journalInfo.name || "",
       volume: journalInfo.volume ?? undefined,
       issue: journalInfo.issue ?? undefined,
       pages: journalInfo.pages ?? undefined,

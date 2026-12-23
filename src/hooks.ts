@@ -13,7 +13,7 @@ async function onStartup() {
   await Zotero.initializationPromise;
 
   patchCitationDialog();
-  Zotero.log("[InstantCite] Plugin started v0.6.1 — AutoUpdate menu present");
+  Zotero.log("[InstantCite] Plugin started");
 
   // Zotero 9 may fire onMainWindowLoad before startup() finishes.
   // If the main window is already open, register the menu now.
@@ -50,22 +50,8 @@ async function onStartup() {
 
 function onShutdown() {
   unpatchCitationDialog();
-  // Clean up UI elements from main window
   try {
-    const mainWin = Zotero.getMainWindow();
-    if (mainWin) {
-      const doc = mainWin.document;
-      const menuitem = doc.getElementById("instantcite-menu-search");
-      if (menuitem) menuitem.remove();
-      const fixItem = doc.getElementById("instantcite-menu-fix-creators");
-      if (fixItem) fixItem.remove();
-      const autoUpdateItem = doc.getElementById("instantcite-menu-autoupdate");
-      if (autoUpdateItem) autoUpdateItem.remove();
-      const restoreItem = doc.getElementById("instantcite-menu-restore-authors");
-      if (restoreItem) restoreItem.remove();
-      const keyEl = doc.getElementById("instantcite-key-shortcut");
-      if (keyEl) keyEl.remove();
-    }
+    for (const win of Zotero.getMainWindows()) unregisterMenuAndShortcut(win);
   } catch { /* ignore during shutdown */ }
   Zotero.log("[InstantCite] Plugin shutdown");
 }
@@ -79,23 +65,36 @@ function onMainWindowLoad(win: { window: Window }) {
   }
 }
 
-function onMainWindowUnload(_win: { window: Window }) {
-  const doc = _win.window.document;
-  const menuitem = doc.getElementById("instantcite-menu-search");
-  if (menuitem) menuitem.remove();
-  const fixItem = doc.getElementById("instantcite-menu-fix-creators");
-  if (fixItem) fixItem.remove();
-  const fixDoiItem = doc.getElementById("instantcite-menu-fix-dois");
-  if (fixDoiItem) fixDoiItem.remove();
-  const autoUpdateItem = doc.getElementById("instantcite-menu-autoupdate");
-  if (autoUpdateItem) autoUpdateItem.remove();
-  const restoreItem = doc.getElementById("instantcite-menu-restore-authors");
-  if (restoreItem) restoreItem.remove();
-  const keyEl = doc.getElementById("instantcite-key-shortcut");
-  if (keyEl) keyEl.remove();
+function onMainWindowUnload(win: { window: Window }) {
+  unregisterMenuAndShortcut(win.window);
 }
 
-let menuRegistered = false;
+const ELEMENT_IDS = [
+  "instantcite-menu-search",
+  "instantcite-menu-fix-creators",
+  "instantcite-menu-fix-dois",
+  "instantcite-menu-autoupdate",
+  "instantcite-menu-restore-authors",
+  "instantcite-key-shortcut",
+  "instantcite-context-separator",
+  "instantcite-context-update",
+];
+
+/** Listeners on elements that outlive the add-on, removed when it is disabled or updated. */
+const windowListeners = new WeakMap<Window, Array<() => void>>();
+
+function listen(win: Window, target: EventTarget, type: string, listener: (ev: Event) => void) {
+  target.addEventListener(type, listener);
+  const removers = windowListeners.get(win) ?? [];
+  removers.push(() => target.removeEventListener(type, listener));
+  windowListeners.set(win, removers);
+}
+
+function unregisterMenuAndShortcut(win: Window) {
+  for (const remove of windowListeners.get(win) ?? []) remove();
+  windowListeners.delete(win);
+  for (const id of ELEMENT_IDS) win.document.getElementById(id)?.remove();
+}
 
 function registerMenuAndShortcut(win: Window) {
   Zotero.log("[InstantCite] registerMenuAndShortcut called");
@@ -174,7 +173,7 @@ function registerMenuAndShortcut(win: Window) {
   }
 
   // Fallback: Alt+Shift+P always works (not intercepted by DevTools)
-  win.addEventListener("keydown", (ev: Event) => {
+  listen(win, win, "keydown", (ev) => {
     const ke = ev as KeyboardEvent;
     if (ke.altKey && ke.shiftKey && ke.key === "P") {
       ke.preventDefault();
@@ -198,10 +197,11 @@ function registerItemContextMenu(win: Window) {
       return;
     }
 
-    itemMenu.addEventListener("popupshowing", () => {
+    listen(win, itemMenu, "popupshowing", (ev) => {
+      if (ev.target !== itemMenu) return; // a submenu is opening
       // Remove any existing instance of our menu item
-      const existing = doc.getElementById("instantcite-context-update");
-      if (existing) existing.remove();
+      doc.getElementById("instantcite-context-separator")?.remove();
+      doc.getElementById("instantcite-context-update")?.remove();
 
       const selectedItems = Zotero.getActiveZoteroPane()?.getSelectedItems?.() || [];
       if (selectedItems.length === 0) return;
@@ -219,6 +219,7 @@ function registerItemContextMenu(win: Window) {
 
       // Add separator + menu item
       const sep = doc.createElementNS(XUL_NS, "menuseparator") as Element;
+      sep.id = "instantcite-context-separator";
       itemMenu.appendChild(sep);
 
       const menuitem = doc.createElementNS(XUL_NS, "menuitem") as Element;

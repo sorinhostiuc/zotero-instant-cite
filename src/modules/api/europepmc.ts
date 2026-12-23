@@ -60,12 +60,14 @@ function parseEuropePMCResults(data: any): PaperResult[] {
         lastName,
         firstName,
         orcid: a.authorId?.type === "ORCID" ? a.authorId.value : undefined,
-        affiliation: a.affiliation ?? undefined,
+        affiliation: a.authorAffiliationDetailsList?.authorAffiliation?.[0]?.affiliation ?? a.affiliation ?? undefined,
       };
     }).filter((a: Author) => a.name.trim() !== "");
 
     const year = parseInt(item.pubYear ?? "0", 10);
     const doi = item.doi ?? undefined;
+    // "core" answers nest the journal data; "lite" ones keep it flat
+    const info = item.journalInfo ?? {};
     const pmid = item.pmid ?? undefined;
 
     return {
@@ -73,10 +75,11 @@ function parseEuropePMCResults(data: any): PaperResult[] {
       title: item.title ?? "",
       authors,
       year,
-      journal: item.journalTitle ?? "",
-      issn: item.journalIssn ?? undefined,
-      volume: item.journalVolume ?? undefined,
-      issue: item.issue ?? undefined,
+      journal: info.journal?.title ?? item.journalTitle ?? "",
+      journalAbbreviation: info.journal?.isoabbreviation ?? undefined,
+      issn: info.journal?.issn ?? info.journal?.essn ?? item.journalIssn ?? undefined,
+      volume: info.volume ?? item.journalVolume ?? undefined,
+      issue: info.issue ?? item.issue ?? undefined,
       pages: item.pageInfo ?? undefined,
       doi,
       pmid,

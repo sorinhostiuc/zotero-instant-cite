@@ -9,7 +9,7 @@ export function detectQueryType(raw: string): QueryDetection {
   const query = raw.trim();
 
   // DOI: strip URL prefix, then match 10.xxxx/xxxxx
-  const doiStripped = query.replace(/^https?:\/\/doi\.org\//, "");
+  const doiStripped = query.replace(/^(?:https?:\/\/(?:dx\.)?doi\.org\/|doi:\s*)/i, "");
   if (/^10\.\d{4,}\/\S+$/.test(doiStripped)) {
     return { type: "DOI", value: doiStripped };
   }
@@ -26,6 +26,9 @@ export function detectQueryType(raw: string): QueryDetection {
   if (isbn) {
     return { type: "ISBN", value: isbn };
   }
+
+  const labelled = query.match(/^pmid:?\s*(\d{1,9})$/i);
+  if (labelled) return { type: "PMID", value: labelled[1] };
 
   // PMID: 6-9 digit number (real PMIDs are currently 6-8 digits)
   if (/^\d{6,9}$/.test(query)) {

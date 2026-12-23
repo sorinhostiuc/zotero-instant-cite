@@ -20,7 +20,7 @@ export async function searchECHR(options: SearchOptions): Promise<SearchResponse
   queryParts.push("languageisocode:ENG");
 
   // Add search terms (quoted for phrase search)
-  const terms = options.query.trim();
+  const terms = options.query.replace(/["\u201C\u201D\u201E]/g, " ").replace(/\s+/g, " ").trim();
   if (terms) {
     queryParts.push(`"${terms}"`);
   }

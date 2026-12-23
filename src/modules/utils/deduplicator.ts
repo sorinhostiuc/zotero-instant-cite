@@ -1,3 +1,6 @@
+import { getPaperZoteroItemId } from "./document-priority";
+import { authorsAgree } from "./doi";
+import { normalizeForSearch } from "./text-normalizer";
 import type { PaperResult } from "../api/types";
 import { isLegislativeReference, parseLegislativeReference } from "./legislative-detector";
 
@@ -52,6 +55,12 @@ function isDuplicate(a: PaperResult, b: PaperResult): boolean {
   if (legalA || legalB) {
     return false;
   }
+  // Two entries of the user's own library stay separate, and a shared title
+  // ("Forensic medicine") by other people is another work.
+  const idA = getPaperZoteroItemId(a);
+  const idB = getPaperZoteroItemId(b);
+  if (idA && idB && idA !== idB) return false;
+  if (!authorsAgree(a.authors, b.authors) && !authorsAgree(b.authors, a.authors)) return false;
   return titleSimilarity(a.title, b.title) > 0.80;
 }
 
@@ -120,7 +129,7 @@ function mergePapers(a: PaperResult, b: PaperResult): PaperResult {
 
 /** Jaccard similarity on word bigrams — fast and good enough for title matching */
 export function titleSimilarity(a: string, b: string): number {
-  const normalize = (s: string) => s.toLowerCase().replace(/[^a-z0-9\s]/g, "").trim();
+  const normalize = (s: string) => normalizeForSearch(s).replace(/[^\p{L}\p{N}\s]/gu, "").trim();
   const na = normalize(a);
   const nb = normalize(b);
 

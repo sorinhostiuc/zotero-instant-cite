@@ -14,6 +14,7 @@ import { lookupCrossRefDOI } from "./api/crossref";
 import { searchEuropePMC } from "./api/europepmc";
 import { searchOpenLibrary } from "./api/open-library";
 import { searchGoogleBooks } from "./api/google-books";
+import { titlesAgree } from "./utils/doi";
 import type { PaperResult } from "./api/types";
 
 export interface FixResult {
@@ -54,9 +55,12 @@ export async function fixCreatorsInLibrary(options?: {
     const item = Zotero.Items.get(id);
     if (!item || item.isNote() || item.isAttachment()) continue;
 
+    // The preview works on a copy: changing the live item would leave unsaved
+    // edits behind and hide them from the run that applies the fixes.
+    const target = dryRun ? creatorsDraft(item) : item;
     const fixes = crossrefVerify
-      ? await fixItemCreatorsWithCrossRef(item)
-      : fixItemCreators(item);
+      ? await fixItemCreatorsWithCrossRef(target)
+      : fixItemCreators(target);
 
     if (fixes.length > 0) {
       if (!dryRun) {
@@ -78,6 +82,23 @@ export async function fixCreatorsInLibrary(options?: {
 
   Zotero.log(`[InstantCite] Creator fixer: fixed ${results.length} items`);
   return results;
+}
+
+/** Stand-in for an item whose creators can be changed without touching the item. */
+function creatorsDraft(item: any): any {
+  const creators = (item.getCreators() || []).map((c: any) => ({ ...c }));
+  return {
+    itemType: item.itemType,
+    getField: (field: string) => item.getField(field),
+    getCreators: () => creators.map((c: any) => ({ ...c })),
+    setCreator: (index: number, creator: any) => { creators[index] = { ...creator }; },
+  };
+}
+
+/** The creator's own role: Zotero returns creatorTypeID, not creatorType. */
+function roleOf(c: any): Record<string, any> {
+  if (c.creatorTypeID !== undefined) return { creatorTypeID: c.creatorTypeID };
+  return { creatorType: c.creatorType || "author" };
 }
 
 /**
@@ -108,7 +129,7 @@ export function fixItemCreators(item: any): string[] {
     if (isCase && courtField && isCourtMatch(fullName, courtField)) {
       item.setCreator(i, {
         lastName: courtField,
-        creatorType: c.creatorType || "author",
+        ...roleOf(c),
         fieldMode: 1,
       } as any);
       fixes.push(`Court as personal → corporate: "${fullName}"`);
@@ -119,7 +140,7 @@ export function fixItemCreators(item: any): string[] {
     if (isCorporateAuthor(fullName)) {
       item.setCreator(i, {
         lastName: fullName,
-        creatorType: c.creatorType || "author",
+        ...roleOf(c),
         fieldMode: 1,
       } as any);
       fixes.push(`Corporate detected: "${fullName}" → fieldMode:1`);
@@ -134,8 +155,8 @@ export function fixItemCreators(item: any): string[] {
         item.setCreator(i, {
           firstName: c.lastName,
           lastName: c.firstName,
-          creatorType: c.creatorType || "author",
-        });
+          ...roleOf(c),
+        } as any);
         fixes.push(`Swapped: "${c.firstName} ${c.lastName}" → "${c.lastName} ${c.firstName}"`);
       }
     }
@@ -201,8 +222,8 @@ export async function fixItemCreatorsWithCrossRef(item: any): Promise<string[]> 
             item.setCreator(idx, {
               firstName: xa.firstName || zc.firstName || "",
               lastName: xa.lastName,
-              creatorType: zc.creatorType || "author",
-            });
+              ...roleOf(zc),
+            } as any);
             fixes.push(`Structured name from CrossRef: "${zcFull}" → "${xa.lastName}, ${xa.firstName || ""}"`);
           }
           found = true;
@@ -255,31 +276,13 @@ function isCourtMatch(fullName: string, court: string): boolean {
  * Heuristic: detect if firstName and lastName are likely swapped.
  *
  * Signals that indicate inversion:
- * - firstName has multiple words (unlikely for a real first name)
- * - lastName is a single short common first name
- * - firstName is all caps (initials placed in wrong field)
+ * - lastName is one to three capitals while firstName is an ordinary word
+ *
+ * Several given names are no signal: "J. R. R. Tolkien", "Ana Maria Elena Popescu".
  */
 function detectInversion(firstName: string, lastName: string): boolean {
-  const fnParts = firstName.trim().split(/\s+/);
-  const lnParts = lastName.trim().split(/\s+/);
-
-  // If firstName has multiple words and lastName is single → likely inverted
-  // "Court of Appeals" (firstName) + "Minnesota" (lastName) — but this is corporate, handled above
-  // "Robert" (firstName) + "Smith Johnson" (lastName) — unlikely, could be double surname
-
-  // Initials in firstName field: "JA" as firstName, "Smith" as lastName → correct (not inverted)
-  // But "Smith" as firstName, "JA" as lastName → inverted
-  if (lnParts.length === 1 && /^[A-Z]{1,3}$/.test(lastName.trim())) {
-    // lastName looks like initials → likely inverted (initials should be firstName)
-    return true;
-  }
-
-  // firstName has 3+ words → very likely inverted or corporate
-  if (fnParts.length >= 3 && lnParts.length === 1) {
-    return true;
-  }
-
-  return false;
+  // "Smith" + "JA" is swapped; "WEI" + "LI" is a name typed in capitals.
+  return /^[A-Z]{1,3}$/.test(lastName.trim()) && /[a-z]{2}/.test(firstName);
 }
 
 function safeGetField(item: any, field: string): string {
@@ -368,6 +371,11 @@ export async function runFixerWithUI(): Promise<void> {
   );
 }
 
+export function isAuthor(c: any): boolean {
+  if (c.creatorTypeID !== undefined) return Zotero.CreatorTypes.getName(c.creatorTypeID) === "author";
+  return !c.creatorType || c.creatorType === "author";
+}
+
 /**
  * Restore missing/damaged authors from CrossRef.
  * For items with DOIs that have 0 authors OR fewer authors than CrossRef,
@@ -410,7 +418,9 @@ export async function restoreAuthorsFromCrossRef(options?: {
       const full = [c.firstName || "", c.lastName || ""].join(" ").trim();
       return full.length > 0;
     });
-    const zoteroCount = nonEmptyCreators.length;
+    // Editors, translators and the like are not in the databases' author lists.
+    const others = nonEmptyCreators.filter((c: any) => !isAuthor(c));
+    const zoteroCount = nonEmptyCreators.length - others.length;
 
     try {
     // Try to find paper in external databases
@@ -449,7 +459,9 @@ export async function restoreAuthorsFromCrossRef(options?: {
 
     if (!paper) continue;
     totalMatched++;
-    const srcAuthors = paper.authors ?? [];
+    // A mistyped identifier, or a search fallback, can lead to another work.
+    if (!titlesAgree((item.getField("title") as string) || "", paper.title)) continue;
+    const srcAuthors = (paper.authors ?? []).filter(a => (a.lastName || a.name || "").trim());
     if (srcAuthors.length === 0) continue;
 
     // Don't touch if source has same or fewer authors than Zotero (unless Zotero has 0)
@@ -481,6 +493,7 @@ export async function restoreAuthorsFromCrossRef(options?: {
           });
         }
       }
+      for (const c of others) item.setCreator(item.getCreators().length, c);
 
       await item.saveTx();
     }

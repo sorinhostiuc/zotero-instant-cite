@@ -394,8 +394,7 @@ function initDialogEvents(win: Window) {
       });
     } else {
       Zotero.log("[InstantCite] Standalone mode — adding to library and closing");
-      addSelectedToLibrary(doc);
-      closeDialogWindow(win);
+      void addSelectedAndClose(win);
     }
   });
 
@@ -510,8 +509,7 @@ function initDialogEvents(win: Window) {
           if (btn) { btn.textContent = "Retry"; btn.style.pointerEvents = ""; btn.style.color = "#d32f2f"; }
         });
       } else {
-        addSelectedToLibrary(doc);
-        closeDialogWindow(win);
+        void addSelectedAndClose(win);
       }
     }
   });
@@ -713,7 +711,7 @@ function loadExistingCitationItems(win: Window, doc: Document, io: any, existing
         id: paperKey,
         title: titleVal,
         authors: authorNames.map((n: string) => ({ name: n })),
-        year: parseInt(date?.slice(0, 4) || "0", 10),
+        year: parseInt(date?.match(/\b\d{4}\b/)?.[0] || "0", 10),
         doi: (zoteroItem.getField("DOI") as string) || undefined,
         journal: journalVal || undefined,
         isbn: isbnVal || undefined,
@@ -1062,7 +1060,11 @@ function parseCreatorString(str: string): Array<{ firstName: string; lastName: s
  * Preserves corporate author syntax ({braces}).
  */
 function parseAndSetAllCreators(zoteroItem: any, authorsStr: string, editorsStr: string) {
-  const oldCount = zoteroItem.getCreators().length;
+  // Translators, contributors and other roles are not in the form: keep them.
+  const old = zoteroItem.getCreators();
+  const shown = new Set([...creatorsOfType(old, "author"), ...creatorsOfType(old, "editor")]);
+  const others = old.filter((c: any) => !shown.has(c));
+  const oldCount = old.length;
   for (let i = oldCount - 1; i >= 0; i--) {
     zoteroItem.removeCreator(i);
   }
@@ -1077,6 +1079,7 @@ function parseAndSetAllCreators(zoteroItem: any, authorsStr: string, editorsStr:
   for (const c of parseCreatorString(editorsStr)) {
     zoteroItem.setCreator(idx++, { ...c, creatorTypeID: editorTypeID });
   }
+  for (const c of others) zoteroItem.setCreator(idx++, c);
 }
 
 /**
@@ -1182,7 +1185,7 @@ function openEditDialog(doc: Document, zoteroItem: any, card: HTMLElement) {
   });
 
   // Close dropdown on outside click
-  doc.addEventListener("click", () => { typeList.style.display = "none"; });
+  overlay.addEventListener("click", () => { typeList.style.display = "none"; });
 
   typeDropdown.appendChild(typeList);
   typeRow.appendChild(typeDropdown);
@@ -1558,10 +1561,12 @@ async function performLocalSearch(win: Window) {
   const zoteroCheckbox = doc.getElementById("src-zotero") as HTMLInputElement;
   if (zoteroCheckbox && !zoteroCheckbox.checked) return;
 
+  const seq = fullSearchSeq;
   try {
     const localResult = await searchZoteroLocal({ query, prioritizedItemIds: getDocumentItemIds() });
-    // Don't overwrite if a full search completed while we were searching
-    if (isFullSearchDone) return;
+    // A full search started or finished meanwhile, or the text changed: these results are stale
+    if (isFullSearchDone || seq !== fullSearchSeq) return;
+    if ((doc.getElementById("search-input") as HTMLInputElement)?.value?.trim() !== query) return;
 
     if (localResult.results.length > 0) {
       currentResults = {
@@ -1791,7 +1796,10 @@ function applyFiltersAndRender(doc: Document) {
   const yearFilter = getYearFilter(doc);
   const oaOnly = (doc.getElementById("oa-filter") as HTMLInputElement)?.checked ?? false;
 
-  let filtered = currentResults.papers;
+  // A pasted web link has no checkbox of its own, so nothing could turn it back on.
+  enabledSources.add("Web");
+
+  let filtered = sortPapers(currentResults.papers);
 
   // Filter by source checkboxes
   filtered = filtered.filter(p => p.sources.some(s => enabledSources.has(s)));
@@ -2093,34 +2101,54 @@ function filterBySource(win: Window, source: string) {
   renderCurrentResults(doc);
 }
 
-function sortResults(win: Window) {
-  if (!currentResults) return;
+/** The papers in the chosen order. The list itself keeps the search's relevance order. */
+function sortPapers(papers: PaperResult[]): PaperResult[] {
   const dir = currentSortDir === "asc" ? 1 : -1;
   switch (currentSortField) {
     case "citations":
-      currentResults.papers.sort((a, b) => dir * ((a.citationCount ?? 0) - (b.citationCount ?? 0)));
-      break;
+      return [...papers].sort((a, b) => dir * ((a.citationCount ?? 0) - (b.citationCount ?? 0)));
     case "date":
-      currentResults.papers.sort((a, b) => dir * (a.year - b.year));
-      break;
+      return [...papers].sort((a, b) => dir * ((a.year || 0) - (b.year || 0)));
     default:
-      currentResults.papers.sort((a, b) => dir * ((a.relevanceScore ?? 0) - (b.relevanceScore ?? 0)));
-      break;
+      return currentSortDir === "asc" ? [...papers].reverse() : papers;
   }
+}
+
+function sortResults(win: Window) {
   renderCurrentResults(win.document);
 }
 
-async function addSelectedToLibrary(doc: Document) {
-  if (selectedPapers.size === 0) return;
+/** Add the selected papers to the library. Resolves with the number that could not be added. */
+async function addSelectedToLibrary(doc: Document): Promise<number> {
+  let failed = 0;
   for (const paper of selectedPapers.values()) {
     if ((paper as any)._zoteroItemId) continue; // Already in library
     try {
       await addToZotero(paper);
     } catch (err) {
+      failed++;
       Zotero.log("[InstantCite] Error adding: " + err);
     }
   }
   updateSelectionCount(doc);
+  return failed;
+}
+
+function showAddFailure(btn: HTMLElement | null, failed: number) {
+  if (!btn) return;
+  btn.textContent = failed + (failed === 1 ? " paper" : " papers") + " not added. Retry";
+  btn.style.color = "#d32f2f";
+  btn.style.pointerEvents = "";
+}
+
+/** Outside a citation: add the selected papers and close, or stay open when some failed. */
+async function addSelectedAndClose(win: Window) {
+  const btn = win.document.getElementById("add-cite-btn") as HTMLElement | null;
+  if (btn) btn.style.pointerEvents = "none";
+  const failed = await addSelectedToLibrary(win.document);
+  if (btn) btn.style.pointerEvents = "";
+  if (failed > 0) showAddFailure(btn, failed);
+  else closeDialogWindow(win);
 }
 
 /** Open the merge dialog with currently selected local Zotero items. */
@@ -2147,9 +2175,17 @@ function handleMergeSelected(win: Window, doc: Document) {
     items,
     onMerged: (master) => {
       Zotero.log("[InstantCite] Merge succeeded, master id=" + master.id);
-      // Drop the merged items from selection (secondaries are trashed,
-      // master is now a single conceptual item).
-      for (const key of paperKeysToRemove) selectedPapers.delete(key);
+      // Drop the merged items from selection (secondaries are trashed). While
+      // citing, one entry stays and points to the master, so the reference is
+      // not lost from the citation.
+      const keep = integrationIO
+        ? paperKeysToRemove.find(key => (selectedPapers.get(key) as any)?._zoteroItemId === master.id)
+          ?? paperKeysToRemove[0]
+        : null;
+      for (const key of paperKeysToRemove) {
+        if (key === keep) (selectedPapers.get(key) as any)._zoteroItemId = master.id;
+        else selectedPapers.delete(key);
+      }
       updateSelectionCount(doc);
       // Re-run the current search so the results list reflects the new state
       // (master appears once, secondaries gone from local search results).
@@ -2190,6 +2226,7 @@ async function addAndCiteSelected(
 
   Zotero.log("[InstantCite] Citing " + selectedPapers.size + " selected papers");
   const citationItems: Array<Record<string, any>> = [];
+  let failed = 0;
 
   for (const [key, paper] of selectedPapers.entries()) {
     const props = citationPropsMap.get(key);
@@ -2206,6 +2243,7 @@ async function addAndCiteSelected(
         Zotero.log("[InstantCite] Added/found item: " + key + " → id=" + itemId);
       } catch (err) {
         Zotero.log("[InstantCite] FAILED to add paper " + key + ": " + err);
+        failed++;
         continue;
       }
     }
@@ -2239,6 +2277,12 @@ async function addAndCiteSelected(
   if (!integrationIO || !integrationAcceptCb) {
     Zotero.log("[InstantCite] WARNING: integration state cleared during async cite! Citation may not be inserted.");
     if (citeBtn) { citeBtn.textContent = "Integration lost"; citeBtn.style.color = "#d32f2f"; citeBtn.style.pointerEvents = ""; }
+    return;
+  }
+
+  // A citation with papers silently missing is worse than none: stay open for a retry.
+  if (failed > 0) {
+    showAddFailure(citeBtn, failed);
     return;
   }
 

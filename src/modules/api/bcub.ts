@@ -301,7 +301,7 @@ export function parsePublication(html?: string): { place?: string; publisher?: s
 export function parseParentDescription(html?: string): { volume?: string; issue?: string; pages?: string; year: number } {
   if (!html) return { year: 0 };
   const text = cleanText(html);
-  const volume = text.match(/\b(?:vol|an|anul)\.?\s*([\w-]+)/i)?.[1];
+  const volume = text.match(/\b(?:vol|anul|an)(?!\p{L})\.?\s*([\w-]+)/iu)?.[1];
   const issueMatch = text.match(/\bnr\.?\s*([\w-]+)(?:\s*\/\s*(\d{4}))?/i);
   const pages = text.match(/\bp\.?\s*(\d+(?:\s*-\s*\d+)?)/i)?.[1]?.replace(/\s+/g, "");
   const yearText = issueMatch?.[2] ?? text.match(/\b(1[89]\d{2}|20\d{2})\b/)?.[1];

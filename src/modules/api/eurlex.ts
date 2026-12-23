@@ -149,6 +149,11 @@ function cleanTitle(raw: string): string {
 }
 
 function extractYear(title: string): number {
+  // The act's own date comes first ("... of 27 April 2016 ... repealing
+  // Directive 95/46/EC"); later years belong to the acts it amends or cites.
+  const dated = title.match(/\bof \d{1,2} \p{L}+ (19[5-9]\d|20\d{2})\b/u);
+  if (dated) return parseInt(dated[1], 10);
+
   // Match 4-digit years (1950-2099)
   const matches = title.match(/\b(19[5-9]\d|20\d{2})\b/g);
   if (matches && matches.length > 0) {
@@ -164,7 +169,10 @@ interface DocTypeInfo {
 }
 
 function detectDocType(title: string): DocTypeInfo {
-  const lower = title.toLowerCase();
+  // The title opens with the document's own kind; acts it mentions come later.
+  const kinds = title.toLowerCase().match(
+    /regulation|directive|decision|judgment|order of the (?:court|general)|opinion of (?:mr |mrs |ms )?advocate|recommendation/);
+  const lower = kinds?.[0].replace(/^opinion of .*advocate$/, "opinion of advocate") ?? "";
 
   if (lower.includes("regulation")) {
     return { label: "EU Regulation", institution: "European Parliament and Council" };

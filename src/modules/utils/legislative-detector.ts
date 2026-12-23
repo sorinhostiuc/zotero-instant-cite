@@ -314,7 +314,7 @@ export function isLegislativeReference(title: string): LegislativeMatch | null {
 // ─── Parsing ─────────────────────────────────────────────────────────
 
 const RO_NR_RE = /nr\.\s*(\d+(?:\/\d{4})?)/;
-const EU_NUM_RE = /(\d{4}\/\d+)/;
+const EU_NUM_RE = /(\d+\/\d+)/;
 const FR_NUM_RE = /n[°o]?\s*(\d{4}-\d+)/;
 const FR_DATE_RE = /du\s+([\d]+(?:er)?\s+\w+\s+\d{4})/;
 const EN_YEAR_RE = /Act\s+(\d{4})\b/;
@@ -326,16 +326,11 @@ const RO_AUTHORITY_MAP: Record<string, string> = {
   oug: "Guvernul României",
   og: "Guvernul României",
   hg: "Guvernul României",
-  ordin: "Ministerul de resort",
   decizie: "Curtea Constituțională a României",
   cod: "Parlamentul României",
   constitutie: "Parlamentul României",
   decret: "Președintele României",
   "decret-lege": "Președintele României",
-  norma: "Autoritatea emitentă",
-  instructiune: "Autoritatea emitentă",
-  metodologie: "Autoritatea emitentă",
-  dispozitie: "Autoritatea emitentă",
 };
 
 export function parseLegislativeReference(
@@ -373,7 +368,7 @@ export function parseLegislativeReference(
 function parseRO(title: string, match: LegislativeMatch, base: LegislativeFields): LegislativeFields {
   base.jurisdiction = "România";
   base.code = "Monitorul Oficial";
-  base.authority = RO_AUTHORITY_MAP[match.subType] || "Autoritatea emitentă";
+  base.authority = RO_AUTHORITY_MAP[match.subType] || "";
 
   // Handle Decizia ÎCCJ separately
   if (/ÎCCJ|ICCJ/.test(title)) {
@@ -401,10 +396,12 @@ function parseEU(title: string, _match: LegislativeMatch, base: LegislativeField
   const numMatch = title.match(EU_NUM_RE);
   if (numMatch) {
     base.codeNumber = numMatch[1];
-    const yearMatch = numMatch[1].match(/^(\d{4})/);
-    if (yearMatch) {
-      base.dateEnacted = yearMatch[1];
-    }
+    // "No 1907/2006" is number/year (until 2014), "2016/679" is year/number.
+    const [first, second] = numMatch[1].split("/");
+    const numberFirst = /\b(?:No|Nr|n[°º])\.?\s*$/i.test(title.slice(0, numMatch.index));
+    const year = numberFirst ? second : first;
+    if (year.length === 4) base.dateEnacted = year;
+    else if (year.length === 2) base.dateEnacted = "19" + year;
   }
 
   return base;
@@ -492,7 +489,8 @@ export function applyLegislativeFormatting(
 
   // Set authority as corporate author
   const authorTypeID = (Zotero as any).CreatorTypes.getID("author");
-  if (fields.authority && authorTypeID !== undefined) {
+  // Never over an author that is already there.
+  if (fields.authority && authorTypeID !== undefined && !zoteroItem.getCreators?.().length) {
     zoteroItem.setCreator(0, {
       firstName: "",
       lastName: fields.authority,

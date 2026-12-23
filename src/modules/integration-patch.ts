@@ -236,17 +236,13 @@ export function unpatchCitationDialog() {
 
 async function showInstantCiteForCitation(io: any): Promise<void> {
   return new Promise<void>((resolve) => {
-    const safetyTimer = setTimeout(() => {
-      if (typeof io.cancel === "function") io.cancel();
-      resolve();
-    }, 300000);
-
+    // No time limit: closing the dialog in any way cancels the citation, and a
+    // timer would throw away a citation that takes long to put together.
     let settled = false;
 
     const finish = () => {
       if (settled) return;
       settled = true;
-      clearTimeout(safetyTimer);
       resolve();
     };
 
@@ -297,9 +293,8 @@ async function showInstantCiteForCitation(io: any): Promise<void> {
     try {
       openSearchDialogForCitation(io, existingItems, acceptCitation, cancelCitation);
     } catch (err) {
-      clearTimeout(safetyTimer);
-      if (typeof io.cancel === "function") io.cancel();
-      resolve();
+      Zotero.log("[InstantCite] Could not open the citation dialog: " + err);
+      cancelCitation();
     }
   });
 }

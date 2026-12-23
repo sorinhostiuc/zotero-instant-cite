@@ -1,6 +1,7 @@
 import type { PaperResult, SearchResponse } from "./types";
 import { sortItemIdsByDocumentPriority } from "../utils/document-priority";
 import { detectQueryType } from "../utils/query-detector";
+import { sameDoi } from "../utils/doi";
 import { urlMatchKey } from "../utils/url-identifiers";
 
 /**
@@ -128,11 +129,16 @@ export async function searchZoteroLocal(options: {
   const limitedIds = selectLocalSearchItemIds(itemIds, options.prioritizedItemIds, MAX_LOCAL_RESULTS);
   const items = await Zotero.Items.getAsync(limitedIds);
 
+  const wanted = detectQueryType(options.query);
   const results: PaperResult[] = [];
   for (const item of items) {
     if (!item || item.isNote() || item.isAttachment()) continue;
     try {
-      results.push(zoteroItemToPaperResult(item));
+      const paper = zoteroItemToPaperResult(item);
+      // Identifiers are matched with "contains", which also hits longer ones
+      if (wanted.type === "DOI" && paper.doi && !sameDoi(paper.doi, wanted.value)) continue;
+      if (wanted.type === "PMID" && paper.pmid !== wanted.value) continue;
+      results.push(paper);
     } catch (err) {
       Zotero.log("[InstantCite] Error converting Zotero item " + item.id + ": " + err);
     }
@@ -174,7 +180,7 @@ function zoteroItemToPaperResult(item: any): PaperResult {
   const itemType = Zotero.ItemTypes.getName(item.itemTypeID);
   const journal = itemType === "book"
     ? (item.getField("publisher") as string) || ""
-    : (item.getField("publicationTitle") as string) || "";
+    : (item.getField("publicationTitle", false, true) as string) || "";
 
   const abstractText = (item.getField("abstractNote") as string) || "";
 

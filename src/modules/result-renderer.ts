@@ -265,6 +265,8 @@ export function updateSourceTabs(doc: Document, counts: Record<string, number>, 
   const allBadge = doc.querySelector('.tab[data-source="all"] .badge');
   if (allBadge) allBadge.textContent = String(total);
 
+  // A source without hits is absent from counts: clear what the last search left.
+  doc.querySelectorAll('.tab:not([data-source="all"]) .badge').forEach(badge => { badge.textContent = "0"; });
   for (const [source, count] of Object.entries(counts)) {
     const badge = doc.querySelector('.tab[data-source="' + source + '"] .badge');
     if (badge) badge.textContent = String(count);

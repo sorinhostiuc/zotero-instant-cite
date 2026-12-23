@@ -12,10 +12,10 @@ export async function searchOpenLibrary(options: SearchOptions): Promise<SearchR
     limit: String(maxResults),
     fields: "key,title,author_name,first_publish_year,publisher,isbn,number_of_pages_median,subject,edition_count",
   });
-  const isbn = normalizeISBN(options.query);
+  const queryIsbn = normalizeISBN(options.query);
   const fields = options.fields;
-  if (isbn) {
-    params.set("isbn", isbn);
+  if (queryIsbn) {
+    params.set("isbn", queryIsbn);
   } else if (fields && (fields.title || fields.author)) {
     if (fields.text) params.set("q", fields.text);
     if (fields.title) params.set("title", fields.title);
@@ -38,7 +38,8 @@ export async function searchOpenLibrary(options: SearchOptions): Promise<SearchR
     if (options.yearFrom && year < options.yearFrom) return null;
     if (options.yearTo && year > options.yearTo) return null;
 
-    const isbn = doc.isbn?.[0] ?? undefined;
+    // The record lists the ISBNs of every edition: keep the one asked for
+    const isbn = queryIsbn ?? doc.isbn?.[0] ?? undefined;
 
     return {
       id: `openlibrary:${doc.key}`,

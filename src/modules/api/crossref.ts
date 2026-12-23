@@ -158,6 +158,11 @@ export async function lookupCrossRefDOIBatch(dois: string[]): Promise<Map<string
   return found;
 }
 
+/** Some publishers deposit titles with the ampersand escaped. */
+function unescapeAmp(text: string): string {
+  return String(text ?? "").replace(/&amp;/g, "&");
+}
+
 function mapCrossRefItem(item: any): PaperResult {
   const authors: Author[] = (item.author ?? []).map((a: any) => {
     // CrossRef shapes: {family, given} for persons; {name} alone for orgs.
@@ -209,10 +214,10 @@ function mapCrossRefItem(item: any): PaperResult {
 
   return {
     id: `crossref:${doi || item.URL}`,
-    title: Array.isArray(item.title) ? item.title[0] ?? "" : item.title ?? "",
+    title: unescapeAmp(Array.isArray(item.title) ? item.title[0] ?? "" : item.title ?? ""),
     authors,
     year,
-    journal: journal || publisher || "",
+    journal: unescapeAmp(journal || publisher || ""),
     journalAbbreviation,
     issn,
     volume: item.volume ?? undefined,

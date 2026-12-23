@@ -456,7 +456,10 @@ export function openSettingsDialog(doc: Document, onClose?: () => void) {
 
   overlay.addEventListener("keydown", (e: KeyboardEvent) => {
     if (e.key === "Escape") { e.preventDefault(); closeModal(); }
-    if (e.key === "Enter" && (e.target as HTMLElement)?.tagName !== "TEXTAREA") {
+    if (e.key === "Enter") {
+      const target = e.target as HTMLElement;
+      // Enter on a button presses that button.
+      if (target?.tagName === "TEXTAREA" || target?.tagName === "BUTTON") return;
       e.preventDefault();
       saveAndClose();
     }

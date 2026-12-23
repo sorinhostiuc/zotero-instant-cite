@@ -29,7 +29,12 @@ export function canFetchAbstract(paper: PaperResult): boolean {
 export function fetchAbstract(paper: PaperResult): Promise<string | undefined> {
   if (paper.abstract?.trim()) return Promise.resolve(paper.abstract.trim());
   const cached = cache.get(paper.id);
-  if (cached) return cached;
+  if (cached) {
+    return cached.then(text => {
+      if (text && !paper.abstract) paper.abstract = text;
+      return text;
+    });
+  }
   const pending = lookupAbstract(paper).then(text => {
     if (text) paper.abstract = text;
     else cache.delete(paper.id); // a later click may find it once a source recovers

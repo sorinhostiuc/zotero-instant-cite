@@ -87,3 +87,23 @@ export function titlesAgree(
 export function europePmcDoiQuery(doi: string): string {
   return `DOI:"${normalizeDoi(doi)}"`;
 }
+
+function normalizeName(s: unknown): string {
+  return String(s ?? "").normalize("NFD").replace(/\p{M}/gu, "").toLowerCase()
+    .replace(/[^\p{L}]+/gu, " ").trim();
+}
+
+/**
+ * Could these be the people of the same work? True when a surname from the item
+ * appears among the record's authors, or when either side names nobody.
+ */
+export function authorsAgree(
+  creators: Array<{ lastName?: string }> | undefined | null,
+  authors: Array<{ name?: string; lastName?: string }> | undefined | null,
+): boolean {
+  const surnames = (creators ?? []).map(c => normalizeName(c.lastName)).filter(Boolean);
+  const names = (authors ?? []).map(a => " " + normalizeName((a.name ?? "") + " " + (a.lastName ?? "")) + " ")
+    .filter(n => n.trim());
+  if (surnames.length === 0 || names.length === 0) return true;
+  return surnames.some(s => names.some(n => n.includes(" " + s + " ")));
+}

@@ -19,7 +19,9 @@ vi.mock("../src/modules/utils/legislative-detector", () => ({
   applyLegislativeFormatting: vi.fn(),
 }));
 
-import { mergePaperFields } from "../src/modules/auto-updater";
+import { findAndMergeUpdates, mergePaperFields } from "../src/modules/auto-updater";
+import { isLegislativeReference } from "../src/modules/utils/legislative-detector";
+import { orchestrateSearch } from "../src/modules/search-orchestrator";
 import type { PaperResult } from "../src/modules/api/types";
 
 const makePaper = (overrides: Partial<PaperResult>): PaperResult => ({
@@ -94,4 +96,23 @@ describe("mergePaperFields", () => {
     const titleChange = diff.find(d => d.field === "title");
     expect(titleChange).toBeUndefined();
   });
+});
+
+it("keeps the best value when a poorer match comes last", async () => {
+  const title = "Informed consent in emergency surgery";
+  const best = makePaper({ id: "a", title: title + " and trauma", doi: "10.1/x",
+    authors: [{ name: "Pop I" }, { name: "Ene A" }, { name: "Dinu M" }] });
+  const poor = makePaper({ id: "b", title, doi: "10.1/x", authors: [{ name: "Pop I" }, { name: "Ene A" }] });
+  vi.mocked(orchestrateSearch).mockResolvedValue({ papers: [best, poor], totalCount: 2, sourceCounts: {}, searchTimeMs: 0, errors: [] } as any);
+  const result = await findAndMergeUpdates(makePaper({ title, doi: "10.1/x", authors: [{ name: "Pop I" }] }));
+  expect(result.mergedPaper.authors).toHaveLength(3);
+  expect(result.mergedPaper.title).toBe(best.title);
+});
+
+it("does not turn an article about a law into a statute", async () => {
+  vi.mocked(isLegislativeReference).mockReturnValue({ jurisdiction: "EU", type: "statute", matchedPattern: "", subType: "regulation" });
+  vi.mocked(orchestrateSearch).mockResolvedValue({ papers: [], totalCount: 0, sourceCounts: {}, searchTimeMs: 0, errors: [] } as any);
+  const title = "Regulation (EU) 2016/679 and forensic research";
+  expect((await findAndMergeUpdates(makePaper({ title, doi: "10.1/x" }))).legislativeMatch).toBeNull();
+  expect((await findAndMergeUpdates(makePaper({ title }))).legislativeMatch).not.toBeNull();
 });

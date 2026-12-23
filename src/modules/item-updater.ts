@@ -8,7 +8,7 @@ import { searchEuropePMC } from "./api/europepmc";
 import { searchPubMed } from "./api/pubmed";
 import { searchOpenLibrary } from "./api/open-library";
 import { searchGoogleBooks } from "./api/google-books";
-import { isWellFormedDoi, normalizeDoi, sameDoi, titlesAgree } from "./utils/doi";
+import { authorsAgree, isWellFormedDoi, normalizeDoi, sameDoi, titlesAgree } from "./utils/doi";
 import { titleSimilarity } from "./utils/deduplicator";
 import type { PaperResult } from "./api/types";
 
@@ -215,16 +215,16 @@ export async function updateSingleItem(item: any): Promise<string[]> {
   // 4. Title search — the recovery path when the identifiers are wrong,
   //    malformed or absent. A hit here is what lets us fix a bad DOI.
   if (!paper && title.length >= 15) {
-    const cleanQuery = title.slice(0, 100).replace(/[^\w\s]/g, " ").replace(/\s+/g, " ").trim();
+    const cleanQuery = title.slice(0, 100).replace(/[^\p{L}\p{N}\s]/gu, " ").replace(/\s+/g, " ").trim();
     try {
       const resp = await searchCrossRef({ query: cleanQuery, maxResults: 5 });
-      const best = bestTitleMatch(title, resp.results, TITLE_MATCH_MIN);
+      const best = bestTitleMatch(title, resp.results.filter(r => authorsAgree(item.getCreators?.(), r.authors)), TITLE_MATCH_MIN);
       if (best) { paper = best; source = "CrossRef (title)"; matchedBy = "title"; }
     } catch { /* */ }
     if (!paper) {
       try {
         const resp = await searchEuropePMC({ query: cleanQuery, maxResults: 5 });
-        const best = bestTitleMatch(title, resp.results, TITLE_MATCH_MIN);
+        const best = bestTitleMatch(title, resp.results.filter(r => authorsAgree(item.getCreators?.(), r.authors)), TITLE_MATCH_MIN);
         if (best) { paper = best; source = "EuropePMC (title)"; matchedBy = "title"; }
       } catch { /* */ }
     }

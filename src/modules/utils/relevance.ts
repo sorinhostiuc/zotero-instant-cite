@@ -30,7 +30,7 @@ function isCompanyForm(word: string): boolean {
 
 /** Extract meaningful terms from a query, filtering out stop words and company forms */
 function extractTerms(query: string): string[] {
-  return query.toLowerCase().split(/\s+/)
+  return normalizeForSearch(query).split(/\s+/)
     .map(t => t.replace(/[.,;:]+$/, ""))
     .filter(t => t.length > 1 && !STOP_WORDS.has(t) && !isCompanyForm(t));
 }
@@ -74,6 +74,11 @@ function extractLegalCodeNumber(title: string): string | null {
   return parsed.codeNumber || null;
 }
 
+/** Words separated by single spaces, so punctuation cannot break a phrase match. */
+function plainPhrase(text: string): string {
+  return text.replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+}
+
 export function scoreRelevance(paper: PaperResult, query: string): number {
   // Exact DOI match: when the user queries by DOI, the paper carrying that exact
   // DOI must always rank first. Without this guard, a DOI query reduces to a
@@ -85,14 +90,15 @@ export function scoreRelevance(paper: PaperResult, query: string): number {
     return 1000;
   }
 
-  const allTerms = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const allTerms = normalizeForSearch(query).split(/\s+/).filter(Boolean);
   const terms = extractTerms(query);
   // If after filtering we have no terms (all were stop words), fall back to all
   const scoringTerms = terms.length > 0 ? terms : allTerms;
 
-  const title = paper.title.toLowerCase();
-  const abstract = (paper.abstract ?? "").toLowerCase();
-  const authorStr = paper.authors.map(a => a.name.toLowerCase()).join(" ");
+  const title = normalizeForSearch(paper.title);
+  const titlePhrase = plainPhrase(title);
+  const abstract = normalizeForSearch(paper.abstract ?? "");
+  const authorStr = paper.authors.map(a => normalizeForSearch(a.name)).join(" ");
   const paperLegal = isLegislativeReference(paper.title);
   const queryLegal = detectLooseLegislativeQuery(query);
 
@@ -111,8 +117,8 @@ export function scoreRelevance(paper: PaperResult, query: string): number {
 
   // ── 2. Exact phrase match bonus ──
   // If the entire query (or a large chunk) appears as a phrase in the title
-  const queryNorm = query.toLowerCase().replace(/[^a-z0-9\s]/g, "").trim();
-  if (queryNorm.length > 3 && title.includes(queryNorm)) {
+  const queryNorm = plainPhrase(normalizeForSearch(query));
+  if (queryNorm.length > 3 && titlePhrase.includes(queryNorm)) {
     score += 30; // massive bonus for exact phrase match in title
   } else {
     // Check for partial phrase matches (consecutive words from query found in title)
@@ -122,7 +128,7 @@ export function scoreRelevance(paper: PaperResult, query: string): number {
       for (let i = 0; i <= queryWords.length - 2; i++) {
         for (let j = i + 2; j <= queryWords.length; j++) {
           const phrase = queryWords.slice(i, j).join(" ");
-          if (title.includes(phrase) && (j - i) > maxConsecutive) {
+          if (titlePhrase.includes(phrase) && (j - i) > maxConsecutive) {
             maxConsecutive = j - i;
           }
         }

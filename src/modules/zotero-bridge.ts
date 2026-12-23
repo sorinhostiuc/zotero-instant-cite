@@ -59,7 +59,7 @@ export async function addToZotero(paper: PaperResult, skipPDF = false): Promise<
 
   // Set fields — title and date work for all item types
   item.setField("title", paper.title);
-  item.setField("date", String(paper.year));
+  if (paper.year > 0) item.setField("date", String(paper.year));
 
   // Type-specific fields
   if (itemType === "case") {
@@ -425,6 +425,20 @@ export function parseAuthorName(name: string): { lastName: string; firstName: st
   return { lastName: parts[parts.length - 1], firstName: parts.slice(0, -1).join(" ") };
 }
 
+function sameText(a: string, b: string): boolean {
+  return (a || "").trim().toLowerCase() === (b || "").trim().toLowerCase();
+}
+
+/** Same title, but another DOI or a year more than one apart (editorials, annual reports, editions). */
+function isDifferentWork(item: Zotero.Item, paper: PaperResult): boolean {
+  let doi = "";
+  try { doi = (item.getField("DOI") as string) || ""; } catch { /* no DOI field on this type */ }
+  doi = doi.replace(/^https?:\/\/(dx\.)?doi\.org\//i, "");
+  if (doi && paper.doi && !sameText(doi, paper.doi)) return true;
+  const year = parseInt(((item.getField("date") as string) || "").match(/\b\d{4}\b/)?.[0] || "0", 10);
+  return year > 0 && paper.year > 0 && Math.abs(year - paper.year) > 1;
+}
+
 /** Find existing item by DOI, ISBN, PMID (in extra), or exact title */
 async function findExisting(paper: PaperResult): Promise<Zotero.Item | null> {
   const libraryID = Zotero.Libraries.userLibraryID;
@@ -443,8 +457,12 @@ async function findExisting(paper: PaperResult): Promise<Zotero.Item | null> {
     const s = new Zotero.Search();
     s.libraryID = libraryID;
     s.addCondition("ISBN", "is", paper.isbn);
-    const ids = await s.search();
-    if (ids.length > 0) return Zotero.Items.get(ids[0]);
+    // A chapter carries the ISBN of its book: match books with books, chapters by title.
+    const isChapter = paper.itemType === "bookSection";
+    const hit = Zotero.Items.get(await s.search()).find(item =>
+      (item.itemType === "bookSection") === isChapter
+      && (!isChapter || sameText(item.getField("title") as string, paper.title)));
+    if (hit) return hit;
   }
 
   // 3. PMID (stored in Extra field)
@@ -452,8 +470,10 @@ async function findExisting(paper: PaperResult): Promise<Zotero.Item | null> {
     const s = new Zotero.Search();
     s.libraryID = libraryID;
     s.addCondition("extra", "contains", "PMID: " + paper.pmid);
-    const ids = await s.search();
-    if (ids.length > 0) return Zotero.Items.get(ids[0]);
+    // "contains" also finds longer PMIDs that start with this one
+    const exact = new RegExp("PMID:\\s*" + paper.pmid + "(?!\\d)");
+    const hit = Zotero.Items.get(await s.search()).find(item => exact.test(item.getField("extra") as string));
+    if (hit) return hit;
   }
 
   // 4. Exact title match (case-insensitive via Zotero search)
@@ -461,8 +481,8 @@ async function findExisting(paper: PaperResult): Promise<Zotero.Item | null> {
     const s = new Zotero.Search();
     s.libraryID = libraryID;
     s.addCondition("title", "is", paper.title);
-    const ids = await s.search();
-    if (ids.length > 0) return Zotero.Items.get(ids[0]);
+    const hit = Zotero.Items.get(await s.search()).find(item => !isDifferentWork(item, paper));
+    if (hit) return hit;
   }
 
   return null;

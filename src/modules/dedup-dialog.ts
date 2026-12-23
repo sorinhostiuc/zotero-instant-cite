@@ -151,7 +151,7 @@ export function openMergeDialog(doc: Document, opts: MergeOptions) {
   cancelBtn.addEventListener("click", (e) => { e.stopPropagation(); close(); });
   overlay.addEventListener("click", (e) => { if (e.target === overlay) close(); });
   overlay.addEventListener("keydown", (e: KeyboardEvent) => {
-    if (e.key === "Escape") { e.preventDefault(); close(); }
+    if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); }
   });
 
   mergeBtn.addEventListener("click", async (e) => {
