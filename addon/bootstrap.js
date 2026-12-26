@@ -1,13 +1,38 @@
 /**
  * Zotero InstantCite - Bootstrap entry point
- * Based on windingwind/zotero-plugin-template pattern (Zotero 7/8/9 compatible)
+ * Based on windingwind/zotero-plugin-template pattern (Zotero 7, 9 and later)
  */
 
 var chromeHandle;
 
+// Zotero 8 keeps about 100 MB of memory after every citation command, also
+// without add-ons, until it runs out. The manifest can only give a range of
+// versions, so 8 is left out here.
+function isUnsupportedZotero() {
+  return /^8\./.test(Zotero.version);
+}
+
+function showUnsupportedNotice() {
+  try {
+    if (!Zotero.getMainWindow()) return;
+    var notice = new Zotero.ProgressWindow({ closeOnClick: true });
+    notice.changeHeadline("Instant Cite is off");
+    notice.addDescription("It does not run on Zotero 8. Update Zotero to version 9 or later to use it.");
+    notice.show();
+    notice.startCloseTimer(10000);
+  } catch (e) {
+    Zotero.log("[InstantCite] Notice not shown: " + e);
+  }
+}
+
 function install(data, reason) {}
 
 async function startup({ id, version, resourceURI, rootURI }, reason) {
+  if (isUnsupportedZotero()) {
+    Zotero.log("[InstantCite] Not started: Zotero " + Zotero.version + " is not supported");
+    showUnsupportedNotice();
+    return;
+  }
   var aomStartup = Components.classes[
     "@mozilla.org/addons/addon-manager-startup;1"
   ].getService(Components.interfaces.amIAddonManagerStartup);
@@ -32,6 +57,7 @@ async function startup({ id, version, resourceURI, rootURI }, reason) {
 }
 
 async function onMainWindowLoad({ window }, reason) {
+  if (isUnsupportedZotero()) return showUnsupportedNotice();
   await Zotero.__addonInstance__?.hooks?.onMainWindowLoad({ window });
 }
 

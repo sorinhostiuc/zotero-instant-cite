@@ -161,3 +161,35 @@ describe("SEC-03: shutdown stops what is running", () => {
     expect(destruct).toHaveBeenCalledTimes(2);
   });
 });
+
+describe("Zotero 8", () => {
+  const run = (version: string) => {
+    const loadSubScript = vi.fn(), show = vi.fn(), onMainWindowLoad = vi.fn();
+    const zotero: any = {
+      version, log: vi.fn(), getMainWindow: () => ({}), __addonInstance__: { hooks: { onStartup: vi.fn(), onShutdown: vi.fn(), onMainWindowLoad } },
+      ProgressWindow: class { changeHeadline() {} addDescription() {} show = show; startCloseTimer() {} },
+    };
+    const classes = { "@mozilla.org/addons/addon-manager-startup;1": { getService: () => ({ registerChrome: () => ({ destruct() {} }) }) } };
+    const boot = new Function("Zotero", "Services", "Components", "APP_SHUTDOWN",
+      readFileSync("addon/bootstrap.js", "utf8") + "\nreturn { startup, onMainWindowLoad, shutdown };",
+    )(zotero, { io: { newURI: (u: string) => u }, scriptloader: { loadSubScript } }, { classes, interfaces: {} }, 2);
+    return { boot, loadSubScript, show, onMainWindowLoad };
+  };
+
+  it("does not load the add-on and says why", async () => {
+    const { boot, loadSubScript, show, onMainWindowLoad } = run("8.0.4");
+    await boot.startup({ rootURI: "x/" }, 1);
+    await boot.onMainWindowLoad({ window: {} }, 1);
+    await boot.shutdown({}, 4);
+    expect(loadSubScript).not.toHaveBeenCalled();
+    expect(onMainWindowLoad).not.toHaveBeenCalled();
+    expect(show).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(["7.0.32", "9.0.6", "10.0.11", "18.1"])("is the only version left out, %s starts", async version => {
+    const { boot, loadSubScript, show } = run(version);
+    await boot.startup({ rootURI: "x/" }, 1);
+    expect(loadSubScript).toHaveBeenCalledTimes(1);
+    expect(show).not.toHaveBeenCalled();
+  });
+});
