@@ -39,6 +39,24 @@ The inserted citation and bibliography remain editable through Zotero.
 
 Instant Cite supports Zotero 7, 9 and later (including Zotero 10 and beyond) on Windows, macOS, and Linux. Word and LibreOffice integration requires Zotero's corresponding word-processor plugin. Zotero 8 is not supported: with styles such as APA or Chicago it keeps about 100 MB of memory for every document in which you cite, with or without this add-on, so the add-on stays off there.
 
+## Floating windows in Hyprland
+
+A tiling window manager gives the citation window and Zotero's progress bar a tile of their own, which shrinks the
+document. In Hyprland 0.57 with a Lua configuration (Omarchy, for example), these rules in `~/.config/hypr/hyprland.lua`
+make them float:
+
+```lua
+hl.window_rule({
+  match = { class = "^Zotero$", initial_title = "^(Zotero Instant Cite|Zotero - .+)$" },
+  float = true, center = true,
+})
+-- Zotero's progress bar opens without a title
+hl.window_rule({
+  match = { class = "^Zotero$", initial_title = "^$" },
+  float = true, no_initial_focus = true, move = { "(monitor_w-window_w)/2", "(monitor_h-window_h-60)" },
+})
+```
+
 ## Development
 
 Install the dependencies and run the checks described in `package.json`. Build the release package with:
