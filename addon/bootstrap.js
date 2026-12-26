@@ -5,8 +5,8 @@
 
 var chromeHandle;
 
-// Zotero 8 keeps about 100 MB of memory after every citation command, also
-// without add-ons, until it runs out. The manifest can only give a range of
+// Zotero 8 keeps about 100 MB of memory for every document in which one cites
+// with a style such as APA, also without add-ons, until Zotero is closed. The manifest can only give a range of
 // versions, so 8 is left out here.
 function isUnsupportedZotero() {
   return /^8\./.test(Zotero.version);
