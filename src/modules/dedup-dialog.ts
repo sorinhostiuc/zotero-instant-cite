@@ -14,6 +14,8 @@ import { noticeKind, titleConflict } from "./utils/doi";
 interface MergeOptions {
   /** Items selected by user. Those without an id are online records, not saved yet. */
   items: Zotero.Item[];
+  /** Called before anything is written; throws when the items no longer stand for the selection */
+  check?: () => void;
   /** Called after a successful merge with the master item */
   onMerged?: (master: Zotero.Item) => void;
 }
@@ -180,6 +182,7 @@ export function openMergeDialog(doc: Document, opts: MergeOptions) {
     mergeBtn.textContent = "Merging…";
     try {
       const master = chosen;
+      opts.check?.();
       await mergeItems(master, opts.items.filter(it => it !== master));
       close();
       if (opts.onMerged) opts.onMerged(master);

@@ -151,6 +151,7 @@ describe("Merge with online results", () => {
     expect(state.added).toEqual([]);
     const draft = state.merge.items[1];
     expect(state.merge.items.map((i: any) => i.id ?? i.draft)).toEqual([1, "Web one"]);
+    expect(() => state.merge.check()).not.toThrow();
     draft.id = 600; // saved by the merge
     state.merge.onMerged(draft);
     await cite(doc);
@@ -162,6 +163,15 @@ describe("Merge with online results", () => {
     await pick(doc, [{ id: "w1", title: "Web one", _found: library[2] }]);
     mergeButton(doc).click(); await tick();
     expect(state.merge.items).toEqual([library[1], library[2]]);
+  });
+
+  it("stops when an online result was added while the dialog was open", async () => {
+    const { doc } = await open([{ id: 1 }]);
+    await pick(doc, [{ id: "w1", title: "Web one" }]);
+    mergeButton(doc).click(); await tick();
+    (doc.getElementById("add-library-btn") as any).click(); await tick();
+    state.added.forEach(p => { p._zoteroItemId = 700; });
+    expect(() => state.merge.check()).toThrow("added to the library meanwhile");
   });
 
   it("says so when all selected references are one library item", async () => {

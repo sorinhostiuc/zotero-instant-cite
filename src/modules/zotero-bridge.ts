@@ -436,9 +436,7 @@ async function sameTitleItems(libraryID: number, title: string): Promise<Zotero.
 }
 
 /** Find existing item by DOI, ISBN, PMID (in extra), or exact title */
-export async function findExisting(paper: PaperResult): Promise<Zotero.Item | null> {
-  const libraryID = Zotero.Libraries.userLibraryID;
-
+export async function findExisting(paper: PaperResult, libraryID: number = Zotero.Libraries.userLibraryID): Promise<Zotero.Item | null> {
   // 1. DOI
   if (paper.doi) {
     const s = new Zotero.Search();

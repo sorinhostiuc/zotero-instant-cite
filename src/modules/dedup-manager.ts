@@ -37,11 +37,18 @@ const TYPE_BOUND = new Set([
 /** Types whose pages say where the work stands in its container */
 const PARTS = new Set(["journalArticle", "magazineArticle", "newspaperArticle", "conferencePaper", "bookSection", "encyclopediaArticle", "dictionaryEntry"]);
 
+/** Volume, issue, ISSN and the rest mean the same thing on all of these */
+const PERIODICALS = new Set(["journalArticle", "magazineArticle", "newspaperArticle"]);
+/** They describe a book or report as published, not an article in a periodical */
+const PUBLISHED = new Set(["publisher", "place", "edition", "ISBN"]);
+
 const typeName = (item: Zotero.Item) => Zotero.ItemTypes.getName(item.itemTypeID) || "";
 
 function carriesOver(field: string, from: Zotero.Item, to: Zotero.Item): boolean {
   const a = typeName(from), b = typeName(to);
-  return a === b || !TYPE_BOUND.has(field) || (field === "pages" && PARTS.has(a) && PARTS.has(b));
+  if (a === b || (PERIODICALS.has(a) && PERIODICALS.has(b))) return true;
+  if (PERIODICALS.has(b) && PUBLISHED.has(field)) return false;
+  return !TYPE_BOUND.has(field) || (field === "pages" && PARTS.has(a) && PARTS.has(b));
 }
 
 /** Heuristic score — higher = better master candidate */

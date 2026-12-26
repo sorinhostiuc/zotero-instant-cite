@@ -2480,7 +2480,7 @@ async function handleMergeSelected(win: Window, doc: Document) {
       const local = Array.from(selection.values()).map(p => (p as any)._zoteroItemId && getLibraryItem((p as any)._zoteroItemId)).find(Boolean);
       const libraryID = local?.libraryID ?? Zotero.Libraries.userLibraryID;
       for (const paper of online) {
-        const existing = libraryID === Zotero.Libraries.userLibraryID ? await findExisting(paper) : null;
+        const existing = await findExisting(paper, libraryID);
         if (existing) (paper as any)._zoteroItemId = existing.id;
         else drafts.set(paper, await buildItem(paper, libraryID));
       }
@@ -2518,6 +2518,11 @@ async function handleMergeSelected(win: Window, doc: Document) {
 
   openMergeDialog(doc, {
     items,
+    check: () => {
+      if ([...drafts.keys()].some(p => (p as any)._zoteroItemId)) {
+        throw new Error("One of the online results has been added to the library meanwhile. Close this window and choose Merge again.");
+      }
+    },
     onMerged: (master) => {
       Zotero.log("[InstantCite] Merge succeeded, master id=" + master.id);
       for (const [paper, draft] of drafts) {

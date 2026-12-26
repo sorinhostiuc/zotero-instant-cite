@@ -95,6 +95,16 @@ describe("merge of different types and online records", () => {
     expect(paper.fields.volume).toBeUndefined();
   });
 
+  it("treats journal, magazine and newspaper articles alike, and gives them no publisher of a book", async () => {
+    merge();
+    const magazine = add({}, "magazineArticle");
+    await mergeItems(magazine, [add({ volume: "12", issue: "3", ISSN: "1", publicationTitle: "J" })]);
+    expect(magazine.fields).toMatchObject({ volume: "12", issue: "3", ISSN: "1", publicationTitle: "J" });
+    const article = add();
+    await mergeItems(article, [add({ publisher: "P", place: "Iasi", ISBN: "9", abstractNote: "A" }, "book")]);
+    expect(article.fields).toEqual({ title: TITLE, abstractNote: "A" });
+  });
+
   it("takes only fields from an online record that is not kept", async () => {
     const zotero = merge(), a = add(), b = add(), c = online({ volume: "12" });
     await mergeItems(a, [b, c]);
