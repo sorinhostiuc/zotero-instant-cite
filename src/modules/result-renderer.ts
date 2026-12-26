@@ -28,7 +28,7 @@ export function renderResults(
 
   for (const paper of papers) {
     const isInDocument = docItemIds ? docItemIds.has((paper as any)._zoteroItemId) : false;
-    container.appendChild(createResultCard(doc, paper, onSelect, onAction, selectedIds.has(paper.id), isInDocument, kept.panels.get(paper.id)));
+    container.appendChild(createResultCard(doc, paper, onSelect, onAction, selectedIds.has(paper.id), isInDocument, kept.take(paper.id)));
   }
   kept.restoreFocus();
 }
@@ -36,19 +36,33 @@ export function renderResults(
 const cardOf = (container: HTMLElement, id: string) =>
   Array.from(container.children).find(c => (c as HTMLElement).dataset.paperId === id) as HTMLElement | undefined;
 
-/** What a redraw would lose: the abstract panels, also one still loading, and the control that has the focus. */
+/** The record a kept control stands for now: every answer of a source may bring a new, merged one. */
+const currentPaper = new WeakMap<HTMLElement, PaperResult>();
+
+type KeptControls = { panel?: HTMLElement; add?: HTMLElement };
+
+/** What a redraw would lose: abstracts, also one still loading, the outcome of Add to Library, and the focus. */
 function keepCardState(container: HTMLElement) {
-  const panels = new Map<string, HTMLElement>();
+  const controls = new Map<string, KeptControls>();
   for (const card of Array.from(container.children) as HTMLElement[]) {
-    const panel = card.querySelector(".result-abstract") as HTMLElement | null;
-    if (panel && card.dataset.paperId) panels.set(card.dataset.paperId, panel);
+    const id = card.dataset.paperId;
+    if (!id || controls.has(id)) continue;
+    controls.set(id, {
+      panel: (card.querySelector(".result-abstract") as HTMLElement | null) ?? undefined,
+      add: (card.querySelector(".action-btn[data-used]") as HTMLElement | null) ?? undefined,
+    });
   }
   const focused = container.ownerDocument.activeElement as HTMLElement | null;
   const id = focused && container.contains(focused)
     ? (focused.closest(".result-card") as HTMLElement | null)?.dataset.paperId : undefined;
   const label = focused?.classList.contains("action-btn") ? focused.textContent : null;
   return {
-    panels,
+    /** Once only: two cards with the same id must not share a control */
+    take(paperId: string) {
+      const kept = controls.get(paperId);
+      controls.delete(paperId);
+      return kept;
+    },
     restoreFocus() {
       const card = id === undefined ? undefined : cardOf(container, id);
       const control = card && ((label !== null && Array.from(card.querySelectorAll(".action-btn")).find(b => b.textContent === label))
@@ -65,7 +79,7 @@ function createResultCard(
   onAction: ActionCallback,
   isSelected: boolean,
   isInDocument = false,
-  keptPanel?: HTMLElement,
+  kept: KeptControls = {},
 ): HTMLElement {
   const card = doc.createElement("div");
   card.dataset.paperId = paper.id;
@@ -166,10 +180,13 @@ function createResultCard(
   const actions = doc.createElement("div");
   actions.className = "result-actions";
 
-  actions.appendChild(makeBtn(doc, "Add to Library", (e) => {
+  const addBtn = kept.add ?? makeBtn(doc, "Add to Library", (e) => {
     e.stopPropagation();
-    void showAdded(e.target as HTMLElement, () => onAction(paper, "addLibrary", card));
-  }));
+    const btn = e.target as HTMLElement;
+    void showAdded(btn, () => onAction(currentPaper.get(btn) ?? paper, "addLibrary", btn.closest(".result-card") as HTMLElement));
+  });
+  currentPaper.set(addBtn, paper);
+  actions.appendChild(addBtn);
 
   actions.appendChild(makeBtn(doc, "Edit", (e) => {
     e.stopPropagation();
@@ -203,8 +220,11 @@ function createResultCard(
 
   // Abstract on demand: nothing is fetched until the button is clicked
   if (canFetchAbstract(paper)) {
-    const panel = keptPanel ?? doc.createElement("div");
-    if (!keptPanel) {
+    const panel = kept.panel ?? doc.createElement("div");
+    currentPaper.set(panel, paper);
+    // The abstract on screen is saved with the paper
+    if (panel.dataset.loaded && !paper.abstract) paper.abstract = panel.textContent ?? undefined;
+    if (!kept.panel) {
       panel.className = "result-abstract";
       panel.hidden = true;
       // Selecting text in the abstract must not toggle the card
@@ -236,7 +256,7 @@ function createResultCard(
 /** "Added!" only once the paper is saved; a failure can be tried again. */
 async function showAdded(btn: HTMLElement, add: () => unknown) {
   if (btn.dataset.busy) return;
-  btn.dataset.busy = "1";
+  btn.dataset.busy = btn.dataset.used = "1";
   const added = await Promise.resolve().then(add).catch(() => false);
   delete btn.dataset.busy;
   btn.textContent = added === false ? "1 paper not added. Retry" : "Added!";
@@ -260,6 +280,8 @@ async function toggleAbstract(paper: PaperResult, panel: HTMLElement, btn: HTMLE
   panel.classList.remove("abstract-pending");
   if (text) {
     panel.dataset.loaded = "1";
+    const now = currentPaper.get(panel);
+    if (now && !now.abstract) now.abstract = text;
     panel.textContent = text;
   } else {
     panel.classList.add("abstract-pending");

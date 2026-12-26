@@ -67,6 +67,61 @@ describe("UX-07: a late source redraws the list", () => {
   });
 });
 
+describe("what is on screen is what gets saved", () => {
+  const redraw = (p: any) => renderResults(doc, [p], () => {}, action as any, new Set());
+
+  it("gives the abstract on screen to the merged record of a later source", async () => {
+    draw("a");
+    button(0, "Abstract").click();
+    await tick();
+    const merged = paper("a");
+    redraw(merged);
+    expect(merged.abstract).toBe("The abstract.");
+  });
+
+  it("also when it was still loading", async () => {
+    let answer!: (text: string) => void;
+    fetchAbstract.mockReturnValue(new Promise(r => { answer = r; }));
+    draw("a");
+    button(0, "Abstract").click();
+    const merged = paper("a");
+    redraw(merged);
+    answer("Late abstract.");
+    await tick();
+    expect(merged.abstract).toBe("Late abstract.");
+  });
+
+  it("two cards with the same id keep a panel each", () => {
+    draw("a", "a");
+    draw("a", "a");
+    expect(doc.querySelectorAll(".result-abstract")).toHaveLength(2);
+    button(0, "Abstract").click();
+    expect(card(0).querySelector<HTMLElement>(".result-abstract")!.hidden).toBe(false);
+  });
+
+  it("a redraw while saving allows no second save, shows the outcome, and retries with the current record", async () => {
+    let done!: (ok: boolean) => void;
+    action.mockReturnValue(new Promise<boolean>(r => { done = r; }));
+    draw("a");
+    button(0, "Add to Library").click();
+    await tick();
+    const merged = paper("a");
+    redraw(merged);
+    button(0, "Add to Library").click();
+    await tick();
+    expect(action).toHaveBeenCalledTimes(1);
+    done(false);
+    await tick();
+    action.mockResolvedValue(true);
+    button(0, "1 paper not added. Retry").click();
+    await tick();
+    expect(action.mock.lastCall![0]).toBe(merged);
+    button(0, "Added!").focus();
+    redraw(paper("a"));
+    expect(doc.activeElement).toBe(button(0, "Added!"));
+  });
+});
+
 describe("UX-04: Add to Library says what happened", () => {
   it("shows Added! only once the paper is saved, and takes one click at a time", async () => {
     let done!: (ok: boolean) => void;
