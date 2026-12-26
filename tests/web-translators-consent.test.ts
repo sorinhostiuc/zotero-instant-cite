@@ -101,21 +101,39 @@ describe("web translators that call a service which may not be used", () => {
 
   const span = (title: string) => `<span class="Z3988" title="${title.replace(/&/g, "&amp;")}"></span>`;
 
+  const author = { lastName: "Doe", creatorType: "author" };
+  const DOI_ID = "rft_id=info%3Adoi%2F10.1234%2Fabc";
+  /** What Zotero's own reader (Zotero.OpenURL) makes of the tag; false when it does not know the format. */
+  const reads = (item: object | false) => {
+    (Zotero as any).OpenURL = {
+      parseContextObject: (_tag: string, into: object) => item && Object.assign(into, structuredClone(item)),
+    };
+  };
+
+  // The items below are what Zotero 10 gives for these tags
   it.each([
-    ["a complete record", "rft.btitle=Bones&rft.au=A&rft.isbn=9780306406157", []],
-    ["a book without authors", "rft.btitle=Bones&rft.isbn=9780306406157", ["LoC"]],
-    ["a complete article", "rft_val_fmt=info%3Aofi%2Ffmt%3Akev%3Amtx%3Ajournal&rft.atitle=Bones&rft.jtitle=J&rft.aulast=Doe&rft_id=info%3Adoi%2F10.1234%2Fabc", []],
-    ["an article with only its journal named", "rft_val_fmt=info%3Aofi%2Ffmt%3Akev%3Amtx%3Ajournal&rft.title=J&rft.aulast=Doe&rft_id=info%3Adoi%2F10.1234%2Fabc", ["CrossRef"]],
-    ["a chapter with only its book named", "rft_val_fmt=info%3Aofi%2Ffmt%3Akev%3Amtx%3Abook&rft.genre=bookitem&rft.btitle=B&rft.aulast=Doe&rft_id=info%3Adoi%2F10.1234%2Fabc", ["CrossRef"]],
-    ["a complete book", "rft_val_fmt=info%3Aofi%2Ffmt%3Akev%3Amtx%3Abook&rft.genre=book&rft.btitle=B&rft.aulast=Doe&rft_id=info%3Adoi%2F10.1234%2Fabc", []],
-    ["a complete thesis", "rft_val_fmt=info%3Aofi%2Ffmt%3Akev%3Amtx%3Adissertation&rft.title=T&rft.aulast=Doe&rft_id=info%3Adoi%2F10.1234%2Fabc", []],
-    ["a bare DOI", "rft_id=info%3Adoi%2F10.1234%2Fabc", ["CrossRef"]],
-    ["a bare PMID", "rft_id=info%3Apmid%2F123", ["PubMed"]],
-  ])("asks for what COinS would look up: %s", async (_name, title, needs) => {
+    ["a complete book", "rft.btitle=Bones&rft.au=A&rft.isbn=9780306406157", { title: "Bones", creators: [author], ISBN: "9780306406157" }, []],
+    ["a book without authors", "rft.btitle=Bones&rft.isbn=9780306406157", { title: "Bones", ISBN: "9780306406157" }, ["LoC"]],
+    ["a complete article", "rft.atitle=Bones&rft.aulast=Doe&" + DOI_ID, { title: "Bones", creators: [author], DOI: "10.1234/abc" }, []],
+    ["an article by an institution", "rft.atitle=Bones&rft.aucorp=WHO&" + DOI_ID, { title: "Bones", creators: [author], DOI: "10.1234/abc" }, []],
+    ["an article with only its journal named", "rft.title=J&rft.aulast=Doe&" + DOI_ID, { publicationTitle: "J", creators: [author], DOI: "10.1234/abc" }, ["CrossRef"]],
+    ["a document whose book title Zotero ignores", "rft.genre=document&rft.btitle=B&rft.aulast=Doe&" + DOI_ID, { creators: [author], DOI: "10.1234/abc" }, ["CrossRef"]],
+    ["a DOI given only as a urn", "rft.title=T&rft.identifier=urn%3Adoi%3A10.1234%2Fabc", { title: "T", DOI: "10.1234/abc" }, ["CrossRef"]],
+    ["an ISBN given only as an identifier", "rft.title=T&rft.identifier=ISBN+9780306406157", { title: "T", ISBN: "9780306406157" }, ["LoC"]],
+    ["a bare PMID", "rft_id=info%3Apmid%2F123", {}, ["PubMed"]],
+    ["a tag Zotero cannot read", "rft_val_fmt=other&" + DOI_ID, false, []],
+  ] as Array<[string, string, object | false, string[]]>)("asks for what COinS would look up: %s", async (_name, title, item, needs) => {
+    reads(item);
     body = span(title);
     const out = await read([COINS, EMBEDDED], ["LoC", "CrossRef", "PubMed"]);
     expect(out.asked).toEqual(needs.length ? [needs] : []);
     expect(out.run).toEqual(needs.length ? [EMBEDDED] : [COINS, EMBEDDED]);
+  });
+
+  it("asks for every identifier when Zotero's reader fails", async () => {
+    (Zotero as any).OpenURL = { parseContextObject: () => { throw new Error("no reader"); } };
+    body = span("rft.atitle=Bones&rft.aulast=Doe&rft.identifier=urn%3Adoi%3A10.1234%2Fabc&rft.isbn=9780306406157");
+    expect((await read([COINS], ["LoC", "CrossRef"])).asked).toEqual([["CrossRef", "LoC"]]);
   });
 
   it("asks Clinical Key for the catalogues only for a book", async () => {

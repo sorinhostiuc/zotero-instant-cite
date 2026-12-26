@@ -78,13 +78,17 @@ async function runDialog(win: Window, access: SourceAccess) {
 
   const actionable = findings.filter(f => f.plan);
   const dead = findings.filter(f => !f.plan);
+  const unchecked = dead.filter(f => f.verdict !== "dead").length;
+  const unresolved = dead.length - unchecked;
 
   if (actionable.length === 0) {
     status.textContent = "Scan complete.";
     const empty = doc.createElement("div");
     empty.className = "doifix-empty";
     empty.textContent = dead.length > 0
-      ? `No wrong DOIs found. ${dead.length} DOI(s) could not be resolved at all — listed below.`
+      ? "Nothing to correct." +
+        (unresolved > 0 ? ` ${unresolved} DOI(s) could not be resolved at all.` : "") +
+        (unchecked > 0 ? ` ${unchecked} DOI(s) could not be checked fully.` : "") + " Listed below."
       : "No wrong DOIs found. Every DOI in the library matches its article.";
     list.appendChild(empty);
     renderDeadRows(doc, list, dead);
@@ -110,7 +114,8 @@ async function runDialog(win: Window, access: SourceAccess) {
       `${chosen.length} selected — ${chosen.length - cleared} DOI(s) corrected, ` +
       `${cleared} cleared, up to ${created} new reference(s) created` +
       (uncertain > 0 ? ` · ${uncertain} uncertain, tick one by one` : "") +
-      (dead.length > 0 ? ` · ${dead.length} unresolvable (not touched)` : "");
+      (unresolved > 0 ? ` · ${unresolved} unresolvable (not touched)` : "") +
+      (unchecked > 0 ? ` · ${unchecked} not checked fully (not touched)` : "");
     applyBtn.disabled = chosen.length === 0;
   };
 
@@ -271,7 +276,7 @@ function renderDeadRows(doc: Document, list: Element, dead: DoiFinding[]) {
     const title = doc.createElement("div");
     title.className = "doifix-title";
     title.textContent = finding.title;
-    title.appendChild(badge(doc, finding.verdict));
+    title.appendChild(badge(doc, finding.verdict, finding.verdict === "unchecked" ? "dead" : finding.verdict));
     body.appendChild(title);
 
     const line = doc.createElement("div");

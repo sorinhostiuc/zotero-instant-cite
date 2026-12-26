@@ -44,7 +44,8 @@ export const TITLE_MATCH_MIN = 0.85;
 /** Tag applied to items whose DOI was wrong and whose real DOI we could not find. */
 export const REVIEW_TAG = "InstantCite: DOI de verificat";
 
-export type DoiVerdict = "ok" | "mismatch" | "dead" | "malformed";
+/** `dead`: every service answered that it does not exist. `unchecked`: at least one could not be asked. */
+export type DoiVerdict = "ok" | "mismatch" | "dead" | "unchecked" | "malformed";
 
 export interface DoiFixPlan {
   /** `repair` writes a corrected DOI; `orphan` clears the field instead. */
@@ -131,7 +132,7 @@ export function planDoiFix(opts: {
   titleMatch: PaperResult | null;
 }): DoiFixPlan | null {
   const { verdict, titleMatch } = opts;
-  if (verdict === "ok" || verdict === "dead") return null;
+  if (verdict === "ok" || verdict === "dead" || verdict === "unchecked") return null;
 
   const oldDoi = normalizeDoi(opts.oldDoi);
   const newDoi = normalizeDoi(titleMatch?.doi);
@@ -300,16 +301,19 @@ async function collectCandidates(): Promise<Candidate[]> {
 }
 
 /** Resolve one DOI on its own: CrossRef first, then Europe PMC. */
-async function resolveSingleDoi(doi: string, access: SourceAccess): Promise<PaperResult | null> {
+async function resolveSingleDoi(
+  doi: string, access: SourceAccess,
+): Promise<{ record: PaperResult | null; unanswered: boolean }> {
+  let unanswered = !access.allows("EuropePMC");
   try {
     const resp = await lookupCrossRefDOI(doi);
-    if (resp.results[0]) return resp.results[0];
-  } catch { /* fall through to Europe PMC */ }
+    if (resp.results[0]) return { record: resp.results[0], unanswered: false };
+  } catch (e) { unanswered ||= !isNotFoundError(e); /* fall through to Europe PMC */ }
   try {
     const resp = await access.gate("EuropePMC", searchEuropePMC)({ query: europePmcDoiQuery(doi), maxResults: 1 });
-    if (resp.results[0]) return resp.results[0];
-  } catch { /* unresolvable */ }
-  return null;
+    if (resp.results[0]) return { record: resp.results[0], unanswered: false };
+  } catch (e) { unanswered ||= !isNotFoundError(e); }
+  return { record: null, unanswered };
 }
 
 /** Find the article the item's title describes, so its real DOI can be read off. */
@@ -330,7 +334,7 @@ async function findByTitle(
     const best = bestTitleMatch(title, resp.results.filter(r => authorsCompatible(creators, r.authors)));
     if (best) return { match: best, unanswered: false };
   } catch (e) { unanswered ||= !isNotFoundError(e); }
-  return { match: null, unanswered };
+  return { match: null, unanswered: unanswered || !access.allows("EuropePMC") };
 }
 
 /**
@@ -349,6 +353,7 @@ export async function scanLibraryForDoiIssues(opts: ScanOptions = {}): Promise<D
   // Phase 1 — resolve. Well-formed DOIs go out in batches; malformed ones are
   // classified without a lookup.
   const resolved = new Map<number, PaperResult | null>();
+  const unchecked = new Set<number>();
   const batchable = candidates.filter(c => isWellFormedDoi(c.doi));
   let done = total - batchable.length;
   opts.onProgress?.(done, total, "resolve");
@@ -367,7 +372,9 @@ export async function scanLibraryForDoiIssues(opts: ScanOptions = {}): Promise<D
     for (const c of chunk) {
       const hit = hits.get(c.doi.toLowerCase());
       // Absent from the batch is not proof of absence — confirm one by one.
-      resolved.set(c.itemId, hit ?? await resolveSingleDoi(c.doi, access));
+      const { record, unanswered } = hit ? { record: hit, unanswered: false } : await resolveSingleDoi(c.doi, access);
+      resolved.set(c.itemId, record);
+      if (unanswered) unchecked.add(c.itemId);
       done++;
     }
     opts.onProgress?.(done, total, "resolve");
@@ -402,7 +409,9 @@ export async function scanLibraryForDoiIssues(opts: ScanOptions = {}): Promise<D
         resolvedTitle: record?.title ?? "",
         plan: usable ? plan : null,
         certain,
-        note: !usable ? "looks wrong, but the search for the right one got no answer. Left untouched, try again later."
+        note: !usable ? (access.allows("EuropePMC")
+            ? "looks wrong, but the search for the right one got no answer. Left untouched, try again later."
+            : "looks wrong, but the right one was not found and EuropePMC is switched off. Left untouched.")
           : certain ? undefined
           : plan.kind === "repair" ? "author, year, title or journal do not prove that this is the same article"
           : "the right DOI was not found",
@@ -420,10 +429,12 @@ export async function scanLibraryForDoiIssues(opts: ScanOptions = {}): Promise<D
     findings.push({
       itemId: c.itemId,
       title: c.title || "Untitled",
-      verdict: "dead",
+      verdict: unchecked.has(c.itemId) ? "unchecked" : "dead",
       oldDoi: c.doi,
       resolvedTitle: "",
       plan: null,
+      ...(unchecked.has(c.itemId)
+        ? { note: "could not be checked: a service gave no answer or is switched off. Left untouched." } : {}),
     });
   }
 

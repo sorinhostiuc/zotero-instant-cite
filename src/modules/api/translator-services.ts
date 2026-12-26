@@ -83,25 +83,27 @@ const THROUGH_COINS = [
   "87766765-919e-4d3b-9071-3dd7efe984c8", // OpenEdition Journals
 ];
 
-/** Where Zotero finds the title of such a record; the other title keys name the journal or the volume. */
-function coinsTitleKeys(tag: URLSearchParams): string[] {
-  const format = tag.get("rft_val_fmt")?.split(":").pop();
-  const partOfBook = ["bookitem", "conference", "proceeding"].includes(tag.get("rft.genre") ?? "");
-  if (format === "journal" || (format === "book" && partOfBook)) return ["rft.atitle"];
-  if (format === "book") return ["rft.title", "rft.btitle"];
-  return format ? ["rft.title"] : ["rft.title", "rft.atitle", "rft.btitle"];
+/** The tag as Zotero's own reader sees it: null when it ignores the tag, undefined when the reader fails. */
+function readCoins(tag: string): { title?: string; creators: unknown[]; DOI?: string; ISBN?: string } | null | undefined {
+  const item = { creators: [], tags: [] };
+  try {
+    return (Zotero as any).OpenURL.parseContextObject(tag, item) ? item : null;
+  } catch {
+    return undefined;
+  }
 }
 
 function coinsNeeds(doc: Document): Need[] {
   const found = new Set<Need>();
   for (const span of Array.from(doc.querySelectorAll("span.Z3988[title]"))) {
-    const tag = new URLSearchParams(span.getAttribute("title")!);
-    const has = (...keys: string[]) => keys.some(key => tag.get(key));
-    if (has(...coinsTitleKeys(tag)) && has("rft.au", "rft.aulast", "rft.creator")) continue;
-    const ids = [...tag.getAll("rft_id"), ...tag.getAll("rft.identifier")].join(" ");
-    if (has("rft.doi") || /info:doi|doi\.org/i.test(ids)) found.add(DOI_LOOKUP);
-    if (/info:pmid/i.test(ids)) found.add(PMID_LOOKUP);
-    if (has("rft.isbn") || /urn:isbn/i.test(ids)) found.add(ISBN_LOOKUP);
+    const tag = span.getAttribute("title")!;
+    const item = readCoins(tag);
+    if (item === null || (item?.title && item.creators.length)) continue;
+    const text = [...new URLSearchParams(tag)].map(([key, value]) => `${key}=${value}`).join("\n");
+    // Without a reading, anything that looks like an identifier counts
+    if (item ? item.DOI : /\b10\.\d{4,}\//.test(text)) found.add(DOI_LOOKUP);
+    if (/info:pmid/i.test(text)) found.add(PMID_LOOKUP);
+    if (item ? item.ISBN : /isbn/i.test(text)) found.add(ISBN_LOOKUP);
   }
   return [...found];
 }
