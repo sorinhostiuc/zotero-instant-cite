@@ -1,5 +1,6 @@
 import type { PaperResult } from "./api/types";
-import { canFetchAbstract, fetchAbstract } from "./api/abstract-fetch";
+import { canFetchAbstract, fetchAbstract, noAbstractMessage } from "./api/abstract-fetch";
+import { askFrom, SourceAccess } from "./source-consent";
 
 type SelectCallback = (paper: PaperResult, selected: boolean) => void;
 type ActionCallback = (paper: PaperResult, action: "addLibrary" | "addCite" | "downloadPdf" | "edit" | "autoUpdate" | "openBrowser", card?: HTMLElement) => void;
@@ -65,7 +66,7 @@ function createResultCard(
   // Authors
   const authors = doc.createElement("div");
   authors.className = "result-authors";
-  const authorStr = paper.authors.slice(0, 3).map((a) => a.name).join(", ");
+  const authorStr = paper.authors.slice(0, 3).map((a) => a.creatorType === "editor" ? `${a.name} (ed.)` : a.name).join(", ");
   authors.textContent = paper.authors.length > 3 ? `${authorStr} et al.` : authorStr;
   content.appendChild(authors);
 
@@ -74,7 +75,8 @@ function createResultCard(
   meta.className = "result-meta";
   const parts: string[] = [];
   if (paper.year) parts.push(String(paper.year));
-  if (paper.journal) parts.push(paper.journal);
+  const venue = paper.journal || paper.publisher;
+  if (venue) parts.push(venue);
   // Volume + issue as "Vol. X(Issue Y)" or just "Vol. X" / "Issue Y"
   const volIssue: string[] = [];
   if (paper.volume) volIssue.push(paper.volume);
@@ -137,7 +139,7 @@ function createResultCard(
 
   actions.appendChild(makeBtn(doc, "Add to Library", (e) => {
     e.stopPropagation();
-    onAction(paper, "addLibrary");
+    onAction(paper, "addLibrary", card);
     (e.target as HTMLElement).textContent = "Added!";
     (e.target as HTMLElement).style.color = "#388e3c";
   }));
@@ -213,14 +215,16 @@ async function toggleAbstract(paper: PaperResult, panel: HTMLElement, btn: HTMLE
   if (panel.dataset.loaded) return;
   panel.classList.add("abstract-pending");
   panel.textContent = "Loading abstract...";
-  const text = await fetchAbstract(paper).catch(() => undefined);
+  const access = new SourceAccess(undefined,
+    askFrom(panel.ownerDocument.defaultView, () => !panel.isConnected));
+  const text = await fetchAbstract(paper, access).catch(() => undefined);
   panel.classList.remove("abstract-pending");
   if (text) {
     panel.dataset.loaded = "1";
     panel.textContent = text;
   } else {
     panel.classList.add("abstract-pending");
-    panel.textContent = "No abstract found for this reference.";
+    panel.textContent = noAbstractMessage(paper, access);
   }
 }
 

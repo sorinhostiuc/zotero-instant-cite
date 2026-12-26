@@ -1,4 +1,5 @@
 import { fetchJSON } from "./base-client";
+import { cleanAbstract } from "../../utils/abstract-text";
 import type { PaperResult, SearchOptions, SearchResponse, Author } from "./types";
 
 const BASE_URL = "https://www.googleapis.com/books/v1/volumes";
@@ -68,10 +69,11 @@ export async function searchGoogleBooks(options: SearchOptions): Promise<SearchR
       journal: v.publisher,
       doi: undefined,
       isbn,
-      abstract: v.description ?? undefined,
+      abstract: cleanAbstract(v.description) || undefined,
       isOpenAccess: !!item?.accessInfo?.publicDomain,
       url: pageUrl,
       itemType: "book",
+      statedType: v.printType === "BOOK" ? "book" : undefined,
       sources: ["GoogleBooks"],
     } as PaperResult);
   }

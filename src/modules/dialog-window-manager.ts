@@ -9,6 +9,10 @@ const DIALOG_NAME = "instantcite-search";
 
 let persistentDialogWindow: DialogWindow | null = null;
 
+/** Settles when the newest dialog window has loaded or was closed; null when nothing is loading */
+let loading: Promise<void> | null = null;
+const LOAD_WAIT_MS = 5000;
+
 function getDialogFeatures(): string {
   const { width, height } = getSearchDialogWindowSize();
   return `chrome,centerscreen,resizable=yes,width=${width},height=${height}`;
@@ -50,6 +54,30 @@ export function bringToForeground(win: Window) {
   try { win.focus(); } catch { /* ignore */ }
 }
 
+/** Remember that the window is loading until its page has loaded or it is closed */
+function trackLoading(win: DialogWindow) {
+  let limit: ReturnType<typeof setTimeout>;
+  const current: Promise<void> = new Promise<void>(resolve => {
+    win.addEventListener("load", () => resolve(), { once: true } as any);
+    win.addEventListener("unload", () => {
+      // The blank page also unloads when the dialog page replaces it
+      setTimeout(() => { if (win.closed) resolve(); }, 0);
+    });
+    // Never hold a citation for a window that does not load
+    limit = setTimeout(resolve, LOAD_WAIT_MS);
+  }).then(() => { clearTimeout(limit); if (loading === current) loading = null; });
+  loading = current;
+}
+
+/**
+ * Null, or a promise to wait for before the dialog window may be closed. Zotero 7
+ * keeps an empty copy of the page when its first window is closed while loading,
+ * and shows "XML Parsing Error" in every later one until it is restarted.
+ */
+export function dialogWindowLoading(): Promise<void> | null {
+  return getPersistentDialogWindow() ? loading : null;
+}
+
 /**
  * Open a new dialog window, cache it, and wire up its lifecycle. The window is
  * raised to the foreground — a window opened while another app (Word/
@@ -64,6 +92,7 @@ function createDialogWindow(
   // Before load: activate() needs to hook the window's load event itself.
   bringToForeground(win);
   win.addEventListener("load", () => onLoad(win), { once: true } as any);
+  trackLoading(win);
   win.addEventListener("unload", () => {
     // The blank page also unloads when the dialog page replaces it
     if (win.location?.toString() !== "about:blank") clearPersistentDialogWindow(win);
@@ -103,4 +132,5 @@ export function sendDialogToBackground(win: Window) {
 
 export function __resetPersistentDialogWindowForTests() {
   persistentDialogWindow = null;
+  loading = null;
 }

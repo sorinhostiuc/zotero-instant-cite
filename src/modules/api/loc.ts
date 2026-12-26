@@ -1,4 +1,5 @@
 import { fetchJSON } from "./base-client";
+import { cleanAbstract } from "../../utils/abstract-text";
 import type { PaperResult, SearchOptions, SearchResponse, Author } from "./types";
 
 const BASE_URL = "https://www.loc.gov/books/";
@@ -88,7 +89,7 @@ export async function searchLoC(options: SearchOptions): Promise<SearchResponse>
       journal: getString(r.publisher) || undefined,
       doi: undefined,
       isbn,
-      abstract: abstract || undefined,
+      abstract: cleanAbstract(abstract) || undefined,
       isOpenAccess: false,
       url: getString(r.url) || id || undefined,
       itemType: "book",

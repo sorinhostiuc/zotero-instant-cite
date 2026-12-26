@@ -19,6 +19,8 @@ export interface PaperResult {
   year: number;
   /** Other years the same record carries (online, issued), so none reads as wrong. */
   altYears?: number[];
+  /** `year` is the first publication of the work, not the year of an edition. */
+  yearOfWork?: boolean;
   journal?: string;
   journalAbbreviation?: string;
   issn?: string;
@@ -26,7 +28,9 @@ export interface PaperResult {
   issue?: string;
   pages?: string;
   publisher?: string;           // Book publisher
+  number?: string;              // Report number
   place?: string;               // Publication place (city)
+  conference?: string;          // Conference name of a proceedings paper
   doi?: string;
   pmid?: string;
   openalexId?: string;
@@ -40,6 +44,8 @@ export interface PaperResult {
 
   // Legal document fields (optional)
   itemType?: string;            // Zotero item type override: "case", "statute", etc.
+  /** The type the source names, for updaters only: saving and matching use itemType. */
+  statedType?: string;
   caseNumber?: string;          // Application/case number (ECHR, CJEU)
   court?: string;               // Court name
   celex?: string;               // CELEX number (EUR-Lex)

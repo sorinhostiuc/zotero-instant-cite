@@ -1,4 +1,5 @@
 import { fetchJSON } from "./base-client";
+import { cleanAbstract } from "../../utils/abstract-text";
 import { buildFieldedQuery, hasFieldedTerms } from "../utils/advanced-search";
 import type { PaperResult, SearchOptions, SearchResponse, Author } from "./types";
 
@@ -74,10 +75,11 @@ function parseDOAJResults(data: any): PaperResult[] {
       issue: bib.journal?.number ?? bib.journal?.issue ?? undefined,
       pages,
       doi,
-      abstract: bib.abstract ?? undefined,
+      abstract: cleanAbstract(bib.abstract) || undefined,
       citationCount: 0,
       isOpenAccess: true, // Everything in DOAJ is open access
       pdfUrl: pdfLink?.url ?? fullTextLink?.url ?? undefined,
+      statedType: "journalArticle",
       sources: ["DOAJ"],
     } as PaperResult;
   });

@@ -32,6 +32,8 @@ export interface ReviewOptions {
   scan: (op: Operation, onProgress: (done: number, total: number) => void) => ReviewContent | Promise<ReviewContent>;
   /** Runs when something was applied, before the result is shown. */
   onApplied?: (report: ApplyReport) => void | Promise<void>;
+  /** The window that asks, when it is not Zotero's main window. */
+  parent?: Window;
 }
 
 // ─── Ticks, without the window ─────────────────────────────────────────
@@ -66,14 +68,36 @@ export function describeChange(c: PlannedChange): { label: string; old: string; 
 // ─── Window ────────────────────────────────────────────────────────────
 
 export function openReview(options: ReviewOptions): Window | null {
-  const mainWin = Zotero.getMainWindow() as any;
-  if (!mainWin || isShutDown()) return null;
-  const win: Window = mainWin.openDialog(DIALOG_URL, "_blank", DIALOG_FEATURES);
+  const parent = (options.parent ?? Zotero.getMainWindow()) as any;
+  if (!parent || isShutDown()) return null;
+  const win: Window = parent.openDialog(DIALOG_URL, "_blank", DIALOG_FEATURES + (options.parent ? ",dependent" : ""));
   trackWindow(win);
   win.addEventListener("load", () => {
     runReview(win, options).catch(e => Zotero.log("[InstantCite] Review: " + e));
   }, { once: true } as any);
   return win;
+}
+
+/**
+ * Ask in the preview and wait for the answer. The window closes by itself once
+ * everything ticked is saved, and stays open when something was not. It also
+ * closes when `wanted` says that nobody waits for the answer any more.
+ */
+export async function askInReview(options: ReviewOptions, wanted: () => boolean): Promise<void> {
+  const win = openReview({
+    ...options,
+    onApplied: async report => {
+      await options.onApplied?.(report);
+      const { entries } = report.journal.data;
+      if (entries.every(e => e.changes.every(c => c.status === "applied"))) win?.close();
+    },
+  });
+  if (!win) return;
+  const pause = () => new Promise(r => setTimeout(r, 100));
+  while (!win.closed && wanted()) await pause();
+  // Zotero 7 keeps an empty copy of a page whose window is closed while loading.
+  for (let i = 0; i < 100 && !win.closed && !win.document.getElementById("doifix-apply"); i++) await pause();
+  if (!win.closed) win.close();
 }
 
 async function runReview(win: Window, { tool, scan, onApplied }: ReviewOptions): Promise<void> {

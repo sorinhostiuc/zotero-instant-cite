@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("../src/modules/api/crossref", () => ({ lookupCrossRefDOI: vi.fn(), searchCrossRef: vi.fn() }));
 vi.mock("../src/modules/api/europepmc", () => ({ searchEuropePMC: vi.fn() }));
 vi.mock("../src/modules/search-orchestrator", () => ({ orchestrateSearch: vi.fn() }));
-vi.mock("../src/modules/preferences", () => ({}));
+vi.mock("../src/modules/preferences", () => ({ getDisabledSources: () => [] }));
 
 import { lookupCrossRefDOI } from "../src/modules/api/crossref";
 import { updateSingleItem } from "../src/modules/item-updater";

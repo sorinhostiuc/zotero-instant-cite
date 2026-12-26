@@ -1,4 +1,4 @@
-import { isWellFormedDoi } from "./doi";
+import { isWellFormedDoi, safeDecode, trimDoiTail } from "./doi";
 
 /** Identifiers a web link names on its own, without fetching the page. */
 export interface UrlIdentifiers {
@@ -14,21 +14,13 @@ export interface UrlIdentifiers {
 const VIEW_SUFFIX = /\/(?:full|abstract|pdf|epdf|pdfdirect|pdfft|html|fulltext|full-text|summary|meta|references|figures|tables|suppl|supplementary|info|metrics|citations|authors|reader|epub|issuetoc|toc)$/i;
 
 function cleanDoiCandidate(raw: string): string {
-  let doi = raw.replace(/[)\].,;:'"]+$/, "");
+  let doi = trimDoiTail(raw);
   let previous = "";
   while (previous !== doi) {
     previous = doi;
     doi = doi.replace(VIEW_SUFFIX, "").replace(/\.pdf$/i, "").replace(/\/+$/, "");
   }
   return doi;
-}
-
-function safeDecode(text: string): string {
-  try {
-    return decodeURIComponent(text);
-  } catch {
-    return text;
-  }
 }
 
 /**

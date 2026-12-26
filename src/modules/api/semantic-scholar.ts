@@ -1,4 +1,5 @@
 import { fetchJSON } from "./base-client";
+import { cleanAbstract } from "../../utils/abstract-text";
 import type { PaperResult, SearchOptions, SearchResponse, Author } from "./types";
 
 const BASE_URL = "https://api.semanticscholar.org/graph/v1/paper/search";
@@ -54,7 +55,7 @@ export async function searchSemanticScholar(options: SearchOptions): Promise<Sea
       pages: journalInfo.pages ?? undefined,
       doi: externalIds.DOI ?? undefined,
       pmid: externalIds.PubMed ?? undefined,
-      abstract: paper.abstract ?? undefined,
+      abstract: cleanAbstract(paper.abstract) || undefined,
       citationCount: paper.citationCount ?? 0,
       isOpenAccess: paper.isOpenAccess ?? false,
       pdfUrl: paper.openAccessPdf?.url ?? undefined,

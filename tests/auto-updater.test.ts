@@ -11,6 +11,7 @@ vi.mock("../src/modules/zotero-bridge", () => ({
 
 vi.mock("../src/modules/preferences", () => ({
   getAutoUpdateMode: vi.fn().mockReturnValue("hybrid"),
+  getDisabledSources: () => [],
 }));
 
 vi.mock("../src/modules/utils/legislative-detector", () => ({

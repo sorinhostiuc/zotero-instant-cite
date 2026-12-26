@@ -182,6 +182,18 @@ export interface WorkFacts {
   fullDate?: boolean;
 }
 
+/** Values that say where and when a work appeared: in a record of another type they mean something else. */
+export const TYPE_BOUND = new Set([
+  "publicationTitle", "journal", "volume", "issue", "pages", "publisher", "place", "year", "date",
+  "ISSN", "issn", "journalAbbreviation",
+]);
+/** What the record says it is. Empty when it does not say: then it proves nothing about the type. */
+export const recordType = (p: { itemType?: string; statedType?: string }) => p.itemType || p.statedType || "";
+export const UNKNOWN_TYPE = "the record does not say what type of work it is";
+
+export const typeWarning = (own: string | undefined, record: string | undefined) =>
+  own && record && own !== record ? `record type is ${record}, item is ${own}` : "";
+
 /** Titles that many unrelated works carry. */
 const GENERIC_TITLE = /^((general )?(introduction|introducere)|editorial( note| comment)?|preface|prefata|foreword|cuvant inainte|obituary|in memoriam|conclusions?|concluzii|discussion|letters?( to the editor)?|reply|response|comment(ary)?|book reviews?|recenzie|news|abstracts?|index|(table of )?contents|contributors|acknowledge?ments?|summary|overview|annual report|erratum|corrigendum|correction)$/;
 
@@ -196,7 +208,7 @@ function asPerson(a: Author): Person | null {
   if (a.lastName) return a;
   const name = String(a.name ?? "").trim().replace(SUFFIX, "");
   // A corporate name only counts whole: "Anna Court" is not "John Court".
-  if (a.isCorporate || isCorporateAuthor(name, true)) return null;
+  if (a.isCorporate || isCorporateAuthor(name)) return null;
   // "Иванов И", "Smith J.A.": initials written after the surname
   const initials = name.match(/^([^,]+?)\s+((?:\p{Lu}\.){1,3}|\p{Lu}{1,3})$/u);
   return initials && !name.includes(",")

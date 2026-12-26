@@ -1,3 +1,5 @@
+import { askUser } from "./source-consent";
+import { describeError, describeOutcome } from "./utils/outcome";
 import { orchestrateSearch, type OrchestratedResult, type SearchProgress } from "./search-orchestrator";
 import { searchZoteroLocal } from "./api/zotero-local";
 import { renderResults, clearResults, updateSourceTabs, showLoading, hideLoading } from "./result-renderer";
@@ -11,7 +13,9 @@ import {
   getSearchDialogWindowSize,
 } from "./preferences";
 import { runSingleUpdate } from "./single-update";
+import { applyEntries, resolvePlan, type ItemPlan } from "./change-journal";
 import { beginOperation, endOperation, isShutDown } from "./lifecycle";
+import { askInReview } from "./review-dialog";
 import { openMergeDialog } from "./dedup-dialog";
 import { getDocumentItemIds, loadDocumentItemIdsFromCitationIO } from "./integration-patch";
 import {
@@ -35,6 +39,8 @@ interface CitationProps {
   suppressAuthor: boolean;
 }
 
+/** Cards the current filters leave on screen, for the counter */
+let shownCount = 0;
 let currentResults: OrchestratedResult | null = null;
 let selectedPapers: Map<string, PaperResult> = new Map();
 let citationPropsMap: Map<string, CitationProps> = new Map();
@@ -468,6 +474,7 @@ function initDialogEvents(win: Window) {
   searchInput?.addEventListener("input", () => {
     isFullSearchDone = false; // New typing resets full search state
     fullSearchSeq++;
+    clearRefusal(doc);
     if (!isLocalSearchEnabled()) return; // Disabled in settings
     if (localSearchTimer) clearTimeout(localSearchTimer);
     localSearchTimer = setTimeout(() => {
@@ -1831,6 +1838,12 @@ async function performLocalSearch(win: Window) {
 
 /** Phase 2: Full search — triggered by Search button or Enter */
 /** Advanced panel: toggle, Enter to search from any field, Clear. */
+/** A refusal answers the query it was asked for, not the one being typed. */
+function clearRefusal(doc: Document) {
+  const count = doc.getElementById("results-count");
+  if (currentResults?.refused && count) count.textContent = "";
+}
+
 function setupAdvancedSearch(win: Window) {
   const doc = win.document;
   const toggle = doc.getElementById("advanced-toggle") as HTMLButtonElement | null;
@@ -1855,6 +1868,7 @@ function setupAdvancedSearch(win: Window) {
       if ((e as KeyboardEvent).key === "Enter") performFullSearch(win);
     });
     el?.addEventListener("input", refreshToggle);
+    el?.addEventListener("input", () => clearRefusal(doc));
     el?.addEventListener("change", refreshToggle);
   }
 
@@ -1904,21 +1918,9 @@ async function performFullSearch(win: Window) {
   const options: SearchOptions = { query, maxResults: getMaxResults(), prioritizedItemIds: getDocumentItemIds() };
   if (advanced.fields) options.fields = advanced.fields;
 
-  // Year filter: check active button first, then custom range
-  const activeYearBtn = doc.querySelector(".year-btn.active") as HTMLElement;
-  const yearFrom = doc.getElementById("year-from") as HTMLInputElement;
-  const yearTo = doc.getElementById("year-to") as HTMLInputElement;
-  if (yearFrom?.value) {
-    options.yearFrom = parseInt(yearFrom.value, 10);
-    if (yearTo?.value) options.yearTo = parseInt(yearTo.value, 10);
-  } else if (activeYearBtn?.dataset.year) {
-    options.yearFrom = parseInt(activeYearBtn.dataset.year, 10);
-  }
-  // The advanced year is the more specific request, so it replaces the bar.
-  if (advanced.years) {
-    options.yearFrom = advanced.years.yearFrom;
-    options.yearTo = advanced.years.yearTo;
-  }
+  const years = getYearFilter(doc);
+  if (years.from) options.yearFrom = years.from;
+  if (years.to) options.yearTo = years.to;
 
   const oaCheckbox = doc.getElementById("oa-filter") as HTMLInputElement;
   if (oaCheckbox?.checked) options.openAccessOnly = true;
@@ -1932,7 +1934,8 @@ async function performFullSearch(win: Window) {
   // Restrict to the checked sources whenever the user has deselected at least
   // one. (Previously hard-coded to "< 6", so unchecking a source had no effect
   // once six or more stayed checked.)
-  if (selectedSources.length > 0 && selectedSources.length < sourceCheckboxes.length) {
+  // None checked means none, not all
+  if (selectedSources.length < sourceCheckboxes.length) {
     options.sources = selectedSources;
   }
 
@@ -1940,7 +1943,9 @@ async function performFullSearch(win: Window) {
     const finalResults = await orchestrateSearch(options, (progress) => {
       if (seq !== fullSearchSeq) return;
       showPartialResults(doc, progress);
-    });
+    }, (operation, needs) => askUser(operation, needs, win),
+      () => win.closed || seq !== fullSearchSeq ||
+        ((doc.getElementById("search-input") as HTMLInputElement | null)?.value?.trim() ?? "") !== query);
     if (seq !== fullSearchSeq) return;
     currentResults = finalResults;
     isFullSearchDone = true;
@@ -1952,20 +1957,25 @@ async function performFullSearch(win: Window) {
     const el = doc.getElementById("results-count");
     if (el) {
       const timeStr = (currentResults.searchTimeMs / 1000).toFixed(1) + "s";
-      if (currentResults.doiFallback) {
-        // DOI lookup found nothing in CrossRef or PubMed \u2014 we fell back to text
-        // search. Tell the user clearly so they know the DOI itself didn't match.
-        el.textContent = "DOI not found in CrossRef or PubMed \u2014 showing " +
-          currentResults.totalCount + " text-search results in " + timeStr;
+      const outcome = describeOutcome(currentResults);
+      const onlyRefused = currentResults.refused && !currentResults.doiFallback && currentResults.papers.length === 0;
+      if (currentResults.invalid || onlyRefused || currentResults.noSource) {
+        el.textContent = outcome;
+      } else if (currentResults.doiFallback) {
+        // The DOI itself did not match; what is listed comes from a text search
+        el.textContent = (outcome ?? "DOI not found in CrossRef or PubMed") + " \u2014 showing " +
+          shownCount + " text-search results in " + timeStr;
+      } else if (outcome) {
+        el.textContent = outcome + " \u2014 " + shownCount + " results in " + timeStr;
       } else if (currentResults.errors.length > 0) {
-        const errInfo = currentResults.errors.map(e => e.source + ": " + e.error).join("; ");
-        el.textContent = currentResults.totalCount + " results in " + timeStr + " (" + errInfo + ")";
+        const errInfo = currentResults.errors.map(e => e.source + ": " + describeError(e.error)).join("; ");
+        el.textContent = shownCount + " results in " + timeStr + " (" + errInfo + ")";
       } else if (currentResults.localSufficient) {
-        el.textContent = currentResults.totalCount + " found in My Library \u2014 " + timeStr;
+        el.textContent = shownCount + " found in My Library \u2014 " + timeStr;
       }
     }
   } catch (err) {
-    if (seq !== fullSearchSeq) return;
+    if (seq !== fullSearchSeq || win.closed) return;
     clearResults(doc);
     showError(doc, err instanceof Error ? err.message : "Search failed");
   } finally {
@@ -1979,7 +1989,11 @@ async function performFullSearch(win: Window) {
  */
 function showPartialResults(doc: Document, progress: SearchProgress) {
   // Nothing yet: leave the spinner rather than a premature "No results found".
-  if (progress.papers.length === 0 && progress.pending.length > 0) return;
+  if (progress.papers.length === 0 && progress.pending.length > 0) {
+    const status = doc.getElementById("results-count");
+    if (status && progress.notice) status.textContent = progress.notice;
+    return;
+  }
 
   const container = doc.getElementById("results-container");
   const scrollTop = container?.scrollTop ?? 0;
@@ -1990,26 +2004,27 @@ function showPartialResults(doc: Document, progress: SearchProgress) {
 
   const el = doc.getElementById("results-count");
   if (el && progress.pending.length > 0) {
-    el.textContent = progress.totalCount + " results so far • still searching: " +
-      progress.pending.join(", ");
+    el.textContent = shownCount + " results so far • " +
+      (progress.notice ?? "still searching: " + progress.pending.join(", "));
   }
 }
 
 /** Get the active year filter range from UI state */
 function getYearFilter(doc: Document): { from?: number; to?: number } {
-  const activeYearBtn = doc.querySelector(".year-btn.active") as HTMLElement;
-  const yearFromInput = doc.getElementById("year-from") as HTMLInputElement;
-  const yearToInput = doc.getElementById("year-to") as HTMLInputElement;
+  // The advanced year is the more specific request, so it replaces the bar.
+  const advanced = readAdvancedFields(doc).years;
+  if (advanced) return { from: advanced.yearFrom, to: advanced.yearTo };
 
-  if (yearFromInput?.value) {
-    const result: { from?: number; to?: number } = { from: parseInt(yearFromInput.value, 10) };
-    if (yearToInput?.value) result.to = parseInt(yearToInput.value, 10);
-    return result;
-  }
-  if (activeYearBtn?.dataset.year) {
-    return { from: parseInt(activeYearBtn.dataset.year, 10) };
-  }
-  return {};
+  const activeYearBtn = doc.querySelector(".year-btn.active") as HTMLElement;
+  // Either limit counts on its own
+  const year = (id: string) =>
+    parseInt((doc.getElementById(id) as HTMLInputElement | null)?.value ?? "", 10) || undefined;
+  const from = year("year-from");
+  // A half-typed upper limit ("20") would hide everything
+  const typed = (doc.getElementById("year-to") as HTMLInputElement | null)?.value.trim() ?? "";
+  const to = typed.length >= 4 ? year("year-to") : undefined;
+  if (from || to) return { from, to };
+  return { from: parseInt(activeYearBtn?.dataset.year ?? "", 10) || undefined };
 }
 
 /** Get enabled sources from checkboxes */
@@ -2029,6 +2044,8 @@ function applyFiltersAndRender(doc: Document) {
   if (!currentResults) return;
 
   const enabledSources = getEnabledSources(doc);
+  // Allowed for the search on screen: shown like ticked sources, boxes unchanged
+  for (const source of currentResults.consented ?? []) enabledSources.add(source);
   const yearFilter = getYearFilter(doc);
   const oaOnly = (doc.getElementById("oa-filter") as HTMLInputElement)?.checked ?? false;
 
@@ -2079,7 +2096,7 @@ function applyFiltersAndRender(doc: Document) {
   doc.querySelectorAll(".source-checkbox").forEach((cb) => {
     const checkbox = cb as HTMLInputElement;
     const source = checkbox.dataset.source ?? "";
-    if (!checkbox.checked && source) {
+    if (!enabledSources.has(source) && source) {
       const badge = doc.querySelector('.tab[data-source="' + source + '"] .badge');
       if (badge) badge.textContent = "0";
     }
@@ -2100,6 +2117,7 @@ function applyFiltersAndRender(doc: Document) {
   // in the current document first, then the local library, then the internet.
   const docItemIds = getDocumentItemIds();
   filtered = sortByProvenance(filtered, docItemIds);
+  shownCount = filtered.length;
 
   const selectedIds = new Set(selectedPapers.keys());
   renderResults(doc, filtered, createSelectHandler(doc), onCardAction, selectedIds,
@@ -2125,7 +2143,7 @@ function createSelectHandler(doc: Document) {
 
 function onCardAction(paper: PaperResult, action: "addLibrary" | "addCite" | "downloadPdf" | "edit" | "autoUpdate" | "openBrowser", card?: HTMLElement) {
   if (action === "addLibrary") {
-    addSingleToLibrary(paper);
+    addSingleToLibrary(paper, card?.ownerDocument.defaultView ?? null);
   } else if (action === "downloadPdf") {
     downloadPdfForPaper(paper, card);
   } else if (action === "openBrowser") {
@@ -2137,9 +2155,43 @@ function onCardAction(paper: PaperResult, action: "addLibrary" | "addCite" | "do
   }
 }
 
-async function addSingleToLibrary(paper: PaperResult) {
+/**
+ * Papers found in the library without authors get them only through here: one
+ * question for the whole operation, written with a journal. Only a single paper
+ * in silent mode is not asked about, and only when the record is certain.
+ */
+async function offerAuthors(win: Window | null, fills: ItemPlan[], wanted = () => true): Promise<void> {
+  if (fills.length === 0 || !win || win.closed || isShutDown() || !wanted()) return;
+  const tool = "Missing Authors";
+  const op = beginOperation();
+  const { body } = win.document;
   try {
-    await addToZotero(paper);
+    const entry = fills.length === 1 && getAutoUpdateMode() === "silent" ? resolvePlan(fills[0], c => c.certain) : null;
+    if (entry) {
+      const { journal } = await applyEntries(tool, [entry], op);
+      Zotero.log("[InstantCite] Missing authors added. Original values: " + journal.path);
+      return;
+    }
+    // The selection behind the question must not change before the answer
+    body.inert = true;
+    await askInReview({
+      tool, parent: win,
+      scan: () => ({ plans: fills, intro: "Already in your library, without authors." }),
+    }, () => !win.closed && wanted());
+  } catch (err) {
+    // The papers are in the library either way
+    Zotero.log("[InstantCite] Missing authors not added: " + err);
+  } finally {
+    endOperation(op);
+    try { body.inert = false; } catch { /* window gone */ }
+  }
+}
+
+async function addSingleToLibrary(paper: PaperResult, win: Window | null) {
+  try {
+    const fills: ItemPlan[] = [];
+    await addToZotero(paper, false, fills);
+    await offerAuthors(win, fills);
     Zotero.log("[InstantCite] Added to library: " + paper.title);
   } catch (err) {
     Zotero.log("[InstantCite] Error adding paper: " + err);
@@ -2152,7 +2204,8 @@ async function downloadPdfForPaper(paper: PaperResult, card?: HTMLElement) {
   const downloadBtn = card ? findActionButton(card, "Downloading...") : null;
 
   try {
-    const item = await addToZotero(paper, true); // add to library without auto-PDF
+    const fills: ItemPlan[] = [];
+    const item = await addToZotero(paper, true, fills); // add to library without auto-PDF
     const result = await downloadAndOpenPDF(item, paper);
 
     if (downloadBtn) {
@@ -2168,6 +2221,7 @@ async function downloadPdfForPaper(paper: PaperResult, card?: HTMLElement) {
         downloadBtn.style.pointerEvents = "";
       }
     }
+    await offerAuthors(card?.ownerDocument.defaultView ?? null, fills);
   } catch (err) {
     Zotero.log("[InstantCite] Download PDF failed: " + err);
     if (downloadBtn) {
@@ -2217,7 +2271,9 @@ async function handleEditAction(paper: PaperResult, card: HTMLElement) {
       zoteroItem = Zotero.Items.get((paper as any)._zoteroItemId);
     }
     if (!zoteroItem) {
-      zoteroItem = await addToZotero(paper, true);
+      const fills: ItemPlan[] = [];
+      zoteroItem = await addToZotero(paper, true, fills);
+      await offerAuthors(doc.defaultView, fills);
     }
     if (editBtn) {
       editBtn.textContent = "Edit";
@@ -2335,20 +2391,32 @@ function sortResults(win: Window) {
   renderCurrentResults(win.document);
 }
 
+/** The running "add selected" of a window, so that a repeated click does not add or ask twice */
+let adding: { doc: Document; run: Promise<number> } | null = null;
+
 /** Add the selected papers to the library. Resolves with the number that could not be added. */
-async function addSelectedToLibrary(doc: Document): Promise<number> {
+function addSelectedToLibrary(doc: Document): Promise<number> {
+  if (adding?.doc === doc) return adding.run;
+  const run = addSelected(doc).finally(() => { if (adding?.run === run) adding = null; });
+  adding = { doc, run };
+  return run;
+}
+
+async function addSelected(doc: Document): Promise<number> {
   let failed = 0;
+  const fills: ItemPlan[] = [];
   for (const paper of selectedPapers.values()) {
     if ((paper as any)._zoteroItemId) continue; // Already in library
     if ((paper as any)._documentReference) continue; // Belongs to the document, never imported
     try {
-      await addToZotero(paper);
+      await addToZotero(paper, false, fills);
     } catch (err) {
       failed++;
       Zotero.log("[InstantCite] Error adding: " + err);
     }
   }
   updateSelectionCount(doc);
+  await offerAuthors(doc.defaultView, fills);
   return failed;
 }
 
@@ -2364,6 +2432,7 @@ async function addSelectedAndClose(win: Window) {
   const btn = win.document.getElementById("add-cite-btn") as HTMLElement | null;
   if (btn) btn.style.pointerEvents = "none";
   const failed = await addSelectedToLibrary(win.document);
+  if (win.closed) return;
   if (btn) btn.style.pointerEvents = "";
   if (failed > 0) showAddFailure(btn, failed);
   else closeDialogWindow(win);
@@ -2485,6 +2554,7 @@ async function citeSelected(
   Zotero.log("[InstantCite] Citing " + selectedPapers.size + " selected papers");
   const existing: Array<{ index: number; item: Record<string, any> }> = [];
   const added: Array<{ signature: string; item: Record<string, any> }> = [];
+  const fills: ItemPlan[] = [];
   let failed = 0;
 
   for (const [key, paper] of selectedPapers.entries()) {
@@ -2511,7 +2581,7 @@ async function citeSelected(
       Zotero.log("[InstantCite] Existing item: " + key + " → id=" + itemId);
     } else {
       try {
-        const item = await addToZotero(paper, true); // skipPDF for speed during cite
+        const item = await addToZotero(paper, true, fills); // skipPDF for speed during cite
         itemId = item.id;
         Zotero.log("[InstantCite] Added/found item: " + key + " → id=" + itemId);
       } catch (err) {
@@ -2542,6 +2612,9 @@ async function citeSelected(
   });
 
   Zotero.log("[InstantCite] Citation items: " + uniqueItems.length + " ids: " + uniqueItems.map(i => i.id).join(","));
+
+  // Before the citation is sent, so that it shows the authors
+  await offerAuthors(win, fills, () => integrationIO === session);
 
   // Re-check integration state hasn't been cancelled during async addToZotero calls
   // and that no other citation has taken its place

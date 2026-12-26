@@ -1,4 +1,5 @@
 import { fetchJSON } from "./base-client";
+import { cleanAbstract } from "../../utils/abstract-text";
 import { europePmcDoiQuery, isWellFormedDoi } from "../utils/doi";
 import { buildFieldedQuery, hasFieldedTerms } from "../utils/advanced-search";
 import type { PaperResult, SearchOptions, SearchResponse, Author } from "./types";
@@ -83,7 +84,10 @@ function parseEuropePMCResults(data: any): PaperResult[] {
       pages: item.pageInfo ?? undefined,
       doi,
       pmid,
-      abstract: item.abstractText ?? undefined,
+      statedType: item.source === "PPR" ? "preprint"
+        : [item.pubTypeList?.pubType ?? [], item.pubType ?? ""].flat().join(";").split(";")
+          .some((t: string) => t.trim().toLowerCase() === "journal article") ? "journalArticle" : undefined,
+      abstract: cleanAbstract(item.abstractText) || undefined,
       citationCount: item.citedByCount ?? 0,
       isOpenAccess: item.isOpenAccess === "Y",
       pdfUrl: item.fullTextUrlList?.fullTextUrl?.find(

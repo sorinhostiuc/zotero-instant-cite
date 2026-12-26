@@ -1,6 +1,9 @@
+import { cleanAbstract } from "../../utils/abstract-text";
 import type { Author, PaperResult, SearchResponse } from "./types";
 import { lookupCrossRefDOI } from "./crossref";
 import { normalizeDoi } from "../utils/doi";
+import type { Need } from "../source-consent";
+import { serviceOfPage, translatorNeeds } from "./translator-services";
 
 /** A page listing several works (search results, a table of contents) yields at most this many. */
 const MAX_PAGE_ITEMS = 10;
@@ -17,6 +20,15 @@ interface LoadedPage {
   finalUrl: string;
 }
 
+/** What may be contacted while a page is read. */
+export interface PageGate {
+  allows(source: string): boolean;
+  /** Ask the user about what is not allowed yet; false leaves it unused. */
+  ask(needs: Need[]): boolean;
+}
+
+const OPEN: PageGate = { allows: () => true, ask: () => true };
+
 /**
  * Read the reference a web page describes, with the same translators the
  * Zotero Connector uses, but without saving anything: the items come back as
@@ -26,7 +38,7 @@ interface LoadedPage {
  * Sites that refuse plain requests are opened in a hidden browser, which gets
  * past most robot checks; when even that fails the record comes from the link.
  */
-export async function translateWebPage(url: string): Promise<SearchResponse> {
+export async function translateWebPage(url: string, gate: PageGate = OPEN): Promise<SearchResponse> {
   const start = Date.now();
   const page = await fetchPage(url) ?? await loadInBrowser(url);
   if (!page) {
@@ -34,16 +46,24 @@ export async function translateWebPage(url: string): Promise<SearchResponse> {
     return { source: "Web", results, totalCount: 1, searchTimeMs: Date.now() - start, notice: NO_PAGE_NOTICE };
   }
 
+  // A redirect can end on the page of a service that was not named
+  const owner = serviceOfPage(page.finalUrl);
+  if (owner && !gate.allows(owner) && !gate.ask([{ source: owner, why: "read its page" }])) {
+    return { source: "Web", results: [], totalCount: 0, searchTimeMs: Date.now() - start };
+  }
+
   const parsed = new DOMParser().parseFromString(page.html, "text/html");
   const doc = Zotero.HTTP.wrapDocument(parsed, page.finalUrl);
 
   let translated: Translated = { items: [], generic: false };
   try {
-    translated = await runTranslators(doc);
+    translated = await runTranslators(doc, gate);
   } catch (err) {
     Zotero.log("[InstantCite] Web translation failed for " + page.finalUrl + ": " + err);
   }
   let items = translated.items;
+  // Cleaned here, so that the record saved as the translator wrote it holds no markup.
+  for (const item of items) if (item.abstractNote) item.abstractNote = cleanAbstract(item.abstractNote);
   const fromPage = webpageFromMeta(parsed, page.finalUrl);
   if (items.length === 0) items = [fromPage];
   else if (items.length === 1) {
@@ -54,7 +74,7 @@ export async function translateWebPage(url: string): Promise<SearchResponse> {
   }
   for (const item of items) item.title = stripFileLabel(clean(item.title));
 
-  if (translated.generic && items.length === 1) {
+  if (gate.allows("CrossRef") && translated.generic && items.length === 1) {
     const canonical = await canonicalRecord(items[0]);
     if (canonical) {
       return { source: "Web", results: [canonical], totalCount: 1, searchTimeMs: Date.now() - start };
@@ -172,9 +192,9 @@ interface Translated {
   generic: boolean;
 }
 
-async function runTranslators(doc: Document): Promise<Translated> {
-  const translators = await withDocument(doc).getTranslators();
-  if (translators?.length) {
+async function runTranslators(doc: Document, gate: PageGate): Promise<Translated> {
+  const translators = permittedTranslators(await withDocument(doc).getTranslators() ?? [], doc, gate);
+  if (translators.length) {
     try {
       // Every matching translator, best first: when one fails Zotero moves on to the next.
       const items = await translateWith(doc, translators);
@@ -186,8 +206,22 @@ async function runTranslators(doc: Document): Promise<Translated> {
   // Site translators often download an export file the site refuses to
   // scripts (Wiley answers 403), and a matching site translator keeps the
   // generic one out of the list; the tags in the page still describe the work.
-  if (translators?.some((t: any) => t.translatorID === EMBEDDED_METADATA)) return { items: [], generic: true };
+  if (translators.some((t: any) => t.translatorID === EMBEDDED_METADATA)) return { items: [], generic: true };
   return { items: await translateWith(doc, EMBEDDED_METADATA), generic: true };
+}
+
+/**
+ * The matching translators that contact nothing switched off. The best one is
+ * asked about rather than dropped, since without it details are lost; after a
+ * no the page is read by what is left, down to its own tags.
+ */
+function permittedTranslators(matching: any[], doc: Document, gate: PageGate): any[] {
+  const needs = matching.map((t: any) => translatorNeeds(t.translatorID, doc));
+  const open = (list: Need[]) => list.every(need => gate.allows(need.source));
+  for (const list of needs) {
+    if (open(list) || gate.ask(list)) break;
+  }
+  return matching.filter((_, i) => open(needs[i]));
 }
 
 function withDocument(doc: Document): any {
@@ -406,7 +440,7 @@ export function webpageFromMeta(doc: Document, url: string): Record<string, any>
     websiteTitle: website,
     creators: dedupeCreators(creators),
     date: date.replace(/T.*$/, ""),
-    abstractNote: metaContent(doc, "description", "og:description", "dc.description") || ldText(ld?.description),
+    abstractNote: cleanAbstract(metaContent(doc, "description", "og:description", "dc.description") || ldText(ld?.description)),
     language: doc.documentElement?.getAttribute("lang") || ldText(ld?.inLanguage),
     url,
     accessDate: "CURRENT_TIMESTAMP",

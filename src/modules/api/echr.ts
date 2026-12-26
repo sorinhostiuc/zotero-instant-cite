@@ -1,4 +1,5 @@
 import { fetchJSON } from "./base-client";
+import { cleanAbstract } from "../../utils/abstract-text";
 import type { PaperResult, SearchOptions, SearchResponse } from "./types";
 
 const HUDOC_URL = "https://hudoc.echr.coe.int/app/query/results";
@@ -80,7 +81,7 @@ function parseHUDOCResults(data: HUDOCResponse): PaperResult[] {
       abstractParts.push("Convention Articles: " + col.article.replace(/;/g, ", "));
     }
     if (col.conclusion) {
-      abstractParts.push(col.conclusion);
+      abstractParts.push(cleanAbstract(col.conclusion));
     }
 
     // Respondent state
@@ -93,7 +94,7 @@ function parseHUDOCResults(data: HUDOCResponse): PaperResult[] {
     return {
       id: `echr:${col.itemid}`,
       title: col.docname ?? "",
-      authors: [{ name: "European Court of Human Rights" }],
+      authors: [{ name: "European Court of Human Rights", isCorporate: true }],
       year,
       journal,
       abstract: abstractParts.join("\n") || undefined,

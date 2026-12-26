@@ -10,7 +10,9 @@
  * The scans only propose; the shared preview decides what is written.
  */
 
-import { isCorporateAuthor } from "./zotero-bridge";
+import { isCorporateAuthor, parseAuthorName } from "./zotero-bridge";
+import { isByline } from "./utils/names";
+import { consentOrSay, SourceAccess } from "./source-consent";
 import { lookupCrossRefDOI } from "./api/crossref";
 import { searchEuropePMC } from "./api/europepmc";
 import { searchOpenLibrary } from "./api/open-library";
@@ -39,12 +41,17 @@ function isSurelyCorporate(name: string): boolean {
 }
 
 function sourceCreators(paper: PaperResult): JournalCreator[] {
-  return (paper.authors ?? []).filter(a => (a.lastName || a.name || "").trim()).map(a => ({
-    firstName: a.isCorporate ? "" : a.firstName || "",
-    lastName: (a.isCorporate ? a.name || a.lastName : a.lastName || a.name) || "",
-    fieldMode: a.isCorporate ? 1 : 0,
-    creatorType: "author",
-  }));
+  return (paper.authors ?? []).filter(a => isByline(a) && (a.lastName || a.name || "").trim()).map(a => {
+    const corporate = a.isCorporate || (!a.lastName && !a.firstName && isCorporateAuthor(a.name));
+    // Some sources give one string only: it is not a surname.
+    const parts = !corporate && !a.lastName ? parseAuthorName(a.name) : a;
+    return {
+      firstName: corporate ? "" : parts.firstName || "",
+      lastName: (corporate ? a.name || a.lastName : parts.lastName || a.name) || "",
+      fieldMode: corporate ? 1 : 0,
+      creatorType: "author",
+    };
+  });
 }
 
 /**
@@ -178,7 +185,10 @@ async function eachItem(op: Operation, onProgress: Progress | undefined, visit: 
 const unanswered = (n: number) => n > 0 ? `${n} item(s) could not be checked online: no answer from the database.` : undefined;
 
 /** Fix Creators: the proposals for the whole library. Saves nothing. */
-export async function scanCreators(crossrefVerify: boolean, op: Operation, onProgress?: Progress): Promise<ReviewContent> {
+export async function scanCreators(crossrefVerify: boolean, op: Operation, onProgress?: Progress,
+  access = new SourceAccess(),
+): Promise<ReviewContent> {
+  const doiLookup = access.gate("CrossRef", lookupCrossRefDOI);
   const plans: ItemPlan[] = [];
   let failed = 0;
   await eachItem(op, onProgress, async item => {
@@ -186,7 +196,7 @@ export async function scanCreators(crossrefVerify: boolean, op: Operation, onPro
     let record: PaperResult | null = null;
     if (doi) {
       try {
-        record = (await lookupCrossRefDOI(doi)).results[0] ?? null;
+        record = (await doiLookup(doi)).results[0] ?? null;
       } catch (e) {
         if (!isNotFoundError(e)) failed++;
       }
@@ -241,9 +251,13 @@ export function isAuthor(c: any): boolean {
 }
 
 /** The first database that knows the item, and whether it was found by the item's own identifier. */
-async function findAuthorRecord(item: any): Promise<{ paper: PaperResult | null; exact: boolean; failed: boolean }> {
+async function findAuthorRecord(item: any, access: SourceAccess): Promise<{ paper: PaperResult | null; exact: boolean; failed: boolean }> {
   const doi = safeGetField(item, "DOI").trim();
   const isbn = safeGetField(item, "ISBN").trim();
+  const doiLookup = access.gate("CrossRef", lookupCrossRefDOI);
+  const openLibrary = access.gate("OpenLibrary", searchOpenLibrary);
+  const googleBooks = access.gate("GoogleBooks", searchGoogleBooks);
+  const europePmc = access.gate("EuropePMC", searchEuropePMC);
   let failed = false;
   const ask = async (run: () => Promise<{ results: PaperResult[] }>, isOwn: (p: PaperResult) => boolean) => {
     try {
@@ -256,21 +270,22 @@ async function findAuthorRecord(item: any): Promise<{ paper: PaperResult | null;
     }
   };
   const ownIsbn = (p: PaperResult) => isbnCores(p.isbn ?? "").some(x => isbnCores(isbn).includes(x));
-  const found = (doi && await ask(() => lookupCrossRefDOI(doi), () => true))
+  const found = (doi && await ask(() => doiLookup(doi), () => true))
     || (isbn && item.itemType === "book" && (
-      await ask(() => searchOpenLibrary({ query: isbn, maxResults: 3 }), ownIsbn)
-      || await ask(() => searchGoogleBooks({ query: isbn, maxResults: 3 }), ownIsbn)))
-    || (doi && await ask(() => searchEuropePMC({ query: doi, maxResults: 3 }), p => sameDoi(p.doi, doi)));
+      await ask(() => openLibrary({ query: isbn, maxResults: 3 }), ownIsbn)
+      || await ask(() => googleBooks({ query: isbn, maxResults: 3 }), ownIsbn)))
+    || (doi && await ask(() => europePmc({ query: doi, maxResults: 3 }), p => sameDoi(p.doi, doi)));
   return found || { paper: null, exact: false, failed };
 }
 
 /** Restore Authors: items that have fewer authors than their record. Saves nothing. */
-export async function scanMissingAuthors(op: Operation, onProgress?: Progress): Promise<ReviewContent> {
+export async function scanMissingAuthors(op: Operation, onProgress?: Progress, access = new SourceAccess(),
+): Promise<ReviewContent> {
   const plans: ItemPlan[] = [];
   let failed = 0;
   await eachItem(op, onProgress, async item => {
     if (!safeGetField(item, "DOI").trim() && !safeGetField(item, "ISBN").trim()) return;
-    const { paper, exact, failed: noAnswer } = await findAuthorRecord(item);
+    const { paper, exact, failed: noAnswer } = await findAuthorRecord(item, access);
     if (!paper && noAnswer) failed++;
     // A mistyped identifier, or a search fallback, can lead to another work.
     if (!paper || !titlesAgree(safeGetField(item, "title"), paper.title)) return;
@@ -315,7 +330,10 @@ export async function runFixerWithUI(): Promise<void> {
     {},
   );
   if (choice === 2) return;
-  openReview({ tool: "Fix Creators", scan: (op, onProgress) => scanCreators(choice === 0, op, onProgress) });
+  const access = new SourceAccess();
+  const uses = choice === 0 ? [{ sources: ["CrossRef"], why: "check authors against the DOI record" }] : [];
+  if (!consentOrSay(access, "Fix Creators", uses)) return;
+  openReview({ tool: "Fix Creators", scan: (op, onProgress) => scanCreators(choice === 0, op, onProgress, access) });
 }
 
 /** UI for restoring damaged author lists. */
@@ -327,5 +345,10 @@ export async function runAuthorRestoreWithUI(): Promise<void> {
     "CrossRef, Europe PMC, Open Library, and Google Books.\n\n" +
     "Every change is shown first. Nothing is written until you apply it.\n\n" +
     "Start?")) return;
-  openReview({ tool: "Restore Authors", scan: scanMissingAuthors });
+  const access = new SourceAccess();
+  if (!consentOrSay(access, "Restore Authors", [
+    { sources: ["CrossRef"], why: "compare authors of items with a DOI" },
+    { sources: ["OpenLibrary"], why: "compare authors of books with an ISBN (Google Books too)" },
+  ], ["CrossRef", "OpenLibrary", "EuropePMC"])) return;
+  openReview({ tool: "Restore Authors", scan: (op, onProgress) => scanMissingAuthors(op, onProgress, access) });
 }

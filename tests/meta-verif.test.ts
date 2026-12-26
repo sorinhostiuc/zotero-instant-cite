@@ -6,7 +6,7 @@ vi.mock("../src/modules/api/doaj", () => ({ searchDOAJ: vi.fn() }));
 vi.mock("../src/modules/api/open-library", () => ({ searchOpenLibrary: vi.fn() }));
 vi.mock("../src/modules/api/google-books", () => ({ searchGoogleBooks: vi.fn() }));
 vi.mock("../src/modules/search-orchestrator", () => ({ orchestrateSearch: vi.fn() }));
-vi.mock("../src/modules/preferences", () => ({ isAutoDownloadPDF: () => false }));
+vi.mock("../src/modules/preferences", () => ({ isAutoDownloadPDF: () => false, getDisabledSources: () => [] }));
 vi.mock("../src/modules/api/web-page", () => ({ translatorItemForSaving: vi.fn() }));
 
 import { lookupCrossRefDOI, searchCrossRef } from "../src/modules/api/crossref";

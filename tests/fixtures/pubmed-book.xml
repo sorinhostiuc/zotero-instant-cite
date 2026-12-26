@@ -1,0 +1,37 @@
+<?xml version="1.0"?>
+<PubmedArticleSet>
+  <PubmedBookArticle>
+    <BookDocument>
+      <PMID Version="1">28613577</PMID>
+      <ArticleIdList><ArticleId IdType="bookaccession">NBK430685</ArticleId></ArticleIdList>
+      <Book>
+        <Publisher><PublisherName>StatPearls Publishing</PublisherName><PublisherLocation>Treasure Island (FL)</PublisherLocation></Publisher>
+        <BookTitle book="statpearls">StatPearls</BookTitle>
+        <PubDate><Year>2026</Year><Month>01</Month></PubDate>
+      </Book>
+      <ArticleTitle book="statpearls" part="article-1">Example Chapter Title</ArticleTitle>
+      <AuthorList Type="authors">
+        <Author><LastName>Doe</LastName><ForeName>Jane</ForeName><Initials>J</Initials></Author>
+        <Author><LastName>Roe</LastName><ForeName>Richard</ForeName><Initials>R</Initials></Author>
+      </AuthorList>
+      <Abstract>
+        <AbstractText Label="Introduction">First part with p &lt; 0.05.</AbstractText>
+        <AbstractText Label="Function">Second part.</AbstractText>
+      </Abstract>
+    </BookDocument>
+    <PubmedBookData><ArticleIdList><ArticleId IdType="pubmed">28613577</ArticleId></ArticleIdList></PubmedBookData>
+  </PubmedBookArticle>
+  <PubmedBookArticle>
+    <BookDocument>
+      <PMID Version="1">111</PMID>
+      <ArticleIdList><ArticleId IdType="bookaccession">NBK111</ArticleId></ArticleIdList>
+      <Book>
+        <Publisher><PublisherName>National Academies Press</PublisherName></Publisher>
+        <BookTitle book="b111">A Whole Report Book</BookTitle>
+        <PubDate><Year>2011</Year></PubDate>
+        <AuthorList Type="editors"><Author><LastName>Ene</LastName><Initials>A</Initials></Author></AuthorList>
+        <Isbn>9780309000000</Isbn>
+      </Book>
+    </BookDocument>
+  </PubmedBookArticle>
+</PubmedArticleSet>

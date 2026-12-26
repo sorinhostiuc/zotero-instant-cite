@@ -1,6 +1,8 @@
+import { expectReply } from "../utils/reply";
 import { fetchJSON } from "./base-client";
 import { hasFieldedTerms } from "../utils/advanced-search";
 import { normalizeISBN } from "../utils/query-detector";
+import { cleanAbstract } from "../../utils/abstract-text";
 import type { PaperResult, SearchOptions, SearchResponse, Author } from "./types";
 
 const BASE_URL = "https://api.crossref.org/works";
@@ -63,8 +65,9 @@ export async function searchCrossRef(options: SearchOptions): Promise<SearchResp
 
   const url = `${BASE_URL}?${params.toString()}`;
   const data = await fetchJSON<any>(url);
+  expectReply(Array.isArray(data?.message?.items));
 
-  const items = data?.message?.items ?? [];
+  const items = data.message.items;
   const totalCount = data?.message?.["total-results"] ?? 0;
   const results: PaperResult[] = items.map(mapCrossRefItem);
 
@@ -94,9 +97,7 @@ export async function lookupCrossRefDOI(doi: string): Promise<SearchResponse> {
   try {
     const data = await fetchJSON<any>(url);
     const item = data?.message;
-    if (!item) {
-      return { source: "CrossRef", results: [], totalCount: 0, searchTimeMs: Date.now() - start };
-    }
+    expectReply(item);
     return {
       source: "CrossRef",
       results: [mapCrossRefItem(item)],
@@ -122,7 +123,8 @@ export async function lookupCrossRefPII(pii: string): Promise<SearchResponse> {
   const start = Date.now();
   const params = new URLSearchParams({ filter: `alternative-id:${pii}`, rows: "1", mailto: MAILTO });
   const data = await fetchJSON<any>(`${BASE_URL}?${params}`);
-  const results = (data?.message?.items ?? []).slice(0, 1).map(mapCrossRefItem);
+  expectReply(Array.isArray(data?.message?.items));
+  const results = data.message.items.slice(0, 1).map(mapCrossRefItem);
   return { source: "CrossRef", results, totalCount: results.length, searchTimeMs: Date.now() - start };
 }
 
@@ -165,19 +167,22 @@ function unescapeAmp(text: string): string {
 }
 
 function mapCrossRefItem(item: any): PaperResult {
-  const authors: Author[] = (item.author ?? []).map((a: any) => {
+  const people = (list: any[] | undefined, creatorType?: string): Author[] => (list ?? []).map((a: any): Author => {
     // CrossRef shapes: {family, given} for persons; {name} alone for orgs.
     const orcid = a.ORCID?.replace(/^https?:\/\/orcid\.org\//, "") ?? undefined;
     const affiliation = a.affiliation?.[0]?.name ?? undefined;
     if (a.name && !a.family && !a.given) {
       // Standalone name = corporate/collective
-      return { name: a.name, lastName: a.name, isCorporate: true, orcid, affiliation };
+      return { name: a.name, lastName: a.name, isCorporate: true, orcid, affiliation, ...(creatorType && { creatorType }) };
     }
     const lastName = (a.family ?? "").trim();
-    const firstName = (a.given ?? "").trim();
+    // Citation styles read a suffix after the given name.
+    const firstName = [(a.given ?? "").trim(), (a.suffix ?? "").trim()].filter(Boolean).join(", ");
     const displayName = lastName && firstName ? `${lastName}, ${firstName}` : (lastName || firstName);
-    return { name: displayName, lastName, firstName, orcid, affiliation };
+    return { name: displayName, lastName, firstName, orcid, affiliation, ...(creatorType && { creatorType }) };
   }).filter((a: Author) => (a.name ?? "").trim() !== "");
+
+  const authors = [...people(item.author), ...people(item.editor, "editor"), ...people(item.translator, "translator")];
 
   // Citations use the issue (print) year; "published" is the earlier of print and online.
   const years: number[] = [item["published-print"], item["journal-issue"]?.["published-print"],
@@ -203,18 +208,27 @@ function mapCrossRefItem(item: any): PaperResult {
   const crossrefType: string = item.type ?? "";
   const isBook = crossrefType === "book" || crossrefType === "monograph" ||
     crossrefType === "edited-book" || crossrefType === "reference-book" ||
-    crossrefType === "book-set";
+    crossrefType === "book-set" || crossrefType === "proceedings";
   const isChapter = crossrefType === "book-chapter" || crossrefType === "book-section" ||
     crossrefType === "book-part" || crossrefType === "reference-entry";
   const isThesis = crossrefType === "dissertation";
   const institution: string | undefined = item.institution?.[0]?.name ?? undefined;
-  const publisher: string | undefined = (isThesis ? institution : undefined) ?? item.publisher ?? undefined;
+  const itemType = isBook ? "book" : isChapter ? "bookSection" : isThesis ? "thesis"
+    : crossrefType === "proceedings-article" ? "conferencePaper"
+      : crossrefType === "posted-content" ? "preprint"
+        : crossrefType === "report" || crossrefType === "report-component" ? "report" : undefined;
+  // A thesis belongs to its university, a preprint to its repository and a
+  // report to the institution that issued it.
+  const publisher: string | undefined = (isThesis || itemType === "preprint" || itemType === "report" ? institution : undefined)
+    ?? item.publisher ?? undefined;
   const place: string | undefined = item["publisher-location"] ?? undefined;
 
-  // For books, use publisher as journal (bridge maps journal→publisher for books)
-  const journal: string = Array.isArray(item["container-title"])
+  const container: string = Array.isArray(item["container-title"])
     ? item["container-title"][0] ?? ""
     : item["container-title"] ?? "";
+  // A book shows its publisher where an article shows its journal; anything else
+  // without a container has no journal.
+  const journal = isBook ? publisher ?? "" : itemType === "preprint" ? "" : container;
 
   return {
     id: `crossref:${doi || item.URL}`,
@@ -222,17 +236,20 @@ function mapCrossRefItem(item: any): PaperResult {
     authors,
     year,
     altYears: altYears.length > 0 ? altYears : undefined,
-    journal: unescapeAmp(journal || publisher || ""),
+    journal: unescapeAmp(journal),
     journalAbbreviation,
     issn,
     volume: item.volume ?? undefined,
     issue: item.issue ?? undefined,
     pages: item.page ?? undefined,
-    publisher: isBook || isChapter || isThesis ? publisher : undefined,
+    publisher: itemType ? publisher : undefined,
+    conference: itemType === "conferencePaper" ? item.event?.name : undefined,
     place,
-    itemType: isBook ? "book" : isChapter ? "bookSection" : isThesis ? "thesis" : undefined,
+    number: itemType === "report" && item.number ? String(item.number) : undefined,
+    itemType,
+    statedType: crossrefType === "journal-article" ? "journalArticle" : undefined,
     doi,
-    abstract: item.abstract?.replace(/<[^>]*>/g, "") ?? undefined,
+    abstract: cleanAbstract(item.abstract) || undefined,
     citationCount: item["is-referenced-by-count"] ?? 0,
     isOpenAccess: item.license?.some((l: any) => l.URL?.includes("creativecommons")) ?? false,
     sources: ["CrossRef"],

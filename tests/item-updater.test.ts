@@ -32,6 +32,7 @@ const validFieldsByType: Record<string, Set<string>> = {
     "DOI", "ISBN", "title", "date", "publisher", "place", "edition",
     "numPages", "abstractNote", "extra",
   ]),
+  document: new Set(["DOI", "title", "date", "publisher", "abstractNote", "extra"]),
   case: new Set(["title", "date", "caseName", "court", "reporter", "extra"]),
 };
 
@@ -122,7 +123,7 @@ describe("updateSingleItem", () => {
         sources: ["CrossRef"],
       }],
     });
-    const item = createItem("journalArticle", { DOI: "10.1234/book", date: "" });
+    const item = createItem("document", { DOI: "10.1234/book", date: "" });
 
     const result = await updateSingleItem(item);
 
@@ -131,7 +132,7 @@ describe("updateSingleItem", () => {
     expect(item.getSavedFields().place).toBe("Bucharest");
     expect(item.saveTx).toHaveBeenCalledTimes(1);
     expect(result).toContain("Updated from CrossRef");
-    expect(result).toContain("± itemType: journalArticle → book");
+    expect(result).toContain("± itemType: document → book");
   });
 
   it("applies nothing when the DOI resolves to a different article", async () => {

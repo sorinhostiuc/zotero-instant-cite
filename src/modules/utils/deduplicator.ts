@@ -116,7 +116,11 @@ function mergePapers(a: PaperResult, b: PaperResult): PaperResult {
   merged.id = a.id;
   merged.title = a.title.length >= b.title.length ? a.title : b.title;
   merged.authors = a.authors.length >= b.authors.length ? a.authors : b.authors;
-  merged.year = a.year || b.year;
+  // The year of the work must not date an edition's ISBN and publisher.
+  const dated = [a, b].filter(p => p.year);
+  const year = dated.find(p => !p.yearOfWork) ?? dated[0];
+  merged.year = year?.year ?? a.year;
+  if (year && !year.yearOfWork) delete merged.yearOfWork;
   merged.citationCount = Math.max(a.citationCount ?? 0, b.citationCount ?? 0);
   merged.isOpenAccess = a.isOpenAccess || b.isOpenAccess;
   merged.sources = [...new Set([...a.sources, ...b.sources])];

@@ -1,4 +1,5 @@
 import { fetchJSON } from "./base-client";
+import { cleanAbstract } from "../../utils/abstract-text";
 import type { PaperResult, SearchOptions, SearchResponse } from "./types";
 
 const BASE_URL = "https://www.courtlistener.com/api/rest/v4/search/";
@@ -88,9 +89,7 @@ function parseResults(data: CourtListenerResponse, maxResults: number): PaperRes
     }
     // Add snippet from first opinion (search-highlighted text)
     if (item.opinions?.[0]?.snippet) {
-      // Strip HTML tags from snippet
-      const snippet = item.opinions[0].snippet.replace(/<[^>]*>/g, "");
-      abstractParts.push(snippet);
+      abstractParts.push(cleanAbstract(item.opinions[0].snippet));
     }
 
     // Court display name
@@ -107,7 +106,7 @@ function parseResults(data: CourtListenerResponse, maxResults: number): PaperRes
     return {
       id: `courtlistener:${item.cluster_id}`,
       title: item.caseName || item.caseNameFull || "",
-      authors: [{ name: courtName }],
+      authors: [{ name: courtName, isCorporate: true }],
       year,
       journal: courtName,
       abstract: abstractParts.join("\n") || undefined,

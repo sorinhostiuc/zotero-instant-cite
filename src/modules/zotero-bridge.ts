@@ -1,6 +1,8 @@
-import { normalizeTitle } from "./utils/doi";
+import { creatorsOf, planFor, type ItemPlan } from "./change-journal";
+import { isbnCores } from "./update-plan";
+import { normalizeTitle, sameDoi, titleConflict, titlesAgree } from "./utils/doi";
 import type { PaperResult } from "./api/types";
-import { factsOf, titleMatchIsSameWork } from "./utils/match";
+import { certainMatch, contradicts, factsOf, titleMatchIsSameWork } from "./utils/match";
 import { isAutoDownloadPDF } from "./preferences";
 import { translatorItemForSaving } from "./api/web-page";
 import { ensureActive, isShutDown } from "./lifecycle";
@@ -9,17 +11,17 @@ import { isCorporateAuthor, parseAuthorName } from "./utils/names";
 /**
  * Add paper to Zotero library.
  * @param skipPDF - skip PDF download (used during batch cite for speed)
+ * @param fills - receives the authors an item already in the library lacks; the
+ *   caller asks about them, nothing is written to that item here
  */
-export async function addToZotero(paper: PaperResult, skipPDF = false): Promise<Zotero.Item> {
+export async function addToZotero(paper: PaperResult, skipPDF = false, fills?: ItemPlan[]): Promise<Zotero.Item> {
   // Fast path: if we already know the Zotero item ID from a previous call, use it directly.
   // This prevents duplicates when the user edits a paper (changing title/identifiers)
   // and then triggers addToZotero again — findExisting would fail on changed identifiers.
   if ((paper as any)._zoteroItemId) {
     const knownItem = Zotero.Items.get((paper as any)._zoteroItemId);
     if (knownItem) {
-      if (knownItem.getCreators().length === 0 && paper.authors.length > 0) {
-        try { await addAuthorsToItem(knownItem, paper); } catch { /* ignore */ }
-      }
+      if (fills) await proposeAuthors(knownItem, paper, fills);
       if (!skipPDF && isAutoDownloadPDF()) {
         if (knownItem.getAttachments().length === 0) tryDownloadPDFBackground(knownItem, paper);
       }
@@ -32,15 +34,7 @@ export async function addToZotero(paper: PaperResult, skipPDF = false): Promise<
   if (existing) {
     Zotero.log("[InstantCite] Paper already in library: " + paper.title);
     (paper as any)._zoteroItemId = existing.id;
-    // Fix items that were previously saved without authors
-    if (existing.getCreators().length === 0 && paper.authors.length > 0) {
-      try {
-        Zotero.log("[InstantCite] Updating missing authors for existing item");
-        await addAuthorsToItem(existing, paper);
-      } catch (e) {
-        Zotero.log("[InstantCite] Failed to update authors: " + e);
-      }
-    }
+    if (fills) await proposeAuthors(existing, paper, fills);
     if (!skipPDF && isAutoDownloadPDF()) {
       const attachmentIds = existing.getAttachments();
       if (attachmentIds.length === 0) {
@@ -64,6 +58,7 @@ export async function addToZotero(paper: PaperResult, skipPDF = false): Promise<
   // Set fields — title and date work for all item types
   item.setField("title", paper.title);
   if (paper.year > 0) item.setField("date", String(paper.year));
+  const abstract = paper.abstract;
 
   // Type-specific fields
   if (itemType === "case") {
@@ -71,11 +66,11 @@ export async function addToZotero(paper: PaperResult, skipPDF = false): Promise<
     if (paper.court) trySetField(item, "court", paper.court);
     if (paper.caseNumber) trySetField(item, "docketNumber", paper.caseNumber);
     if (paper.url) trySetField(item, "url", paper.url);
-    if (paper.abstract) item.setField("abstractNote", paper.abstract);
+    if (abstract) item.setField("abstractNote", abstract);
   } else if (itemType === "statute") {
     // Legislation fields
     if (paper.url) trySetField(item, "url", paper.url);
-    if (paper.abstract) item.setField("abstractNote", paper.abstract);
+    if (abstract) item.setField("abstractNote", abstract);
   } else {
     // Academic item fields (journalArticle, book, etc.)
     if (itemType === "thesis") {
@@ -85,10 +80,20 @@ export async function addToZotero(paper: PaperResult, skipPDF = false): Promise<
     } else if (itemType === "bookSection") {
       if (paper.journal) trySetField(item, "bookTitle", paper.journal);
       if (paper.publisher) trySetField(item, "publisher", paper.publisher);
+    } else if (itemType === "conferencePaper") {
+      if (paper.journal) trySetField(item, "proceedingsTitle", paper.journal);
+      if (paper.conference) trySetField(item, "conferenceName", paper.conference);
+      if (paper.publisher) trySetField(item, "publisher", paper.publisher);
+    } else if (itemType === "preprint" || itemType === "report") {
+      const issuer = paper.publisher || paper.journal;
+      if (issuer) trySetField(item, itemType === "preprint" ? "repository" : "institution", issuer);
+      if (itemType === "report" && paper.number) trySetField(item, "reportNumber", paper.number);
+    } else if (itemType === "book") {
+      // The container of a book is often its series, not who published it.
+      const publisher = paper.publisher || paper.journal;
+      if (publisher) item.setField("publisher", publisher);
     } else {
-      if (paper.journal && itemType !== "book") trySetField(item, "publicationTitle", paper.journal);
-      if (paper.journal && itemType === "book") item.setField("publisher", paper.journal);
-      if (paper.publisher && itemType === "book" && !paper.journal) item.setField("publisher", paper.publisher);
+      if (paper.journal) trySetField(item, "publicationTitle", paper.journal);
     }
     if (paper.journalAbbreviation) trySetField(item, "journalAbbreviation", paper.journalAbbreviation);
     if (paper.issn) trySetField(item, "ISSN", paper.issn);
@@ -98,7 +103,9 @@ export async function addToZotero(paper: PaperResult, skipPDF = false): Promise<
     if (paper.place) trySetField(item, "place", paper.place);
     if (paper.doi) item.setField("DOI", paper.doi);
     if (paper.isbn) trySetField(item, "ISBN", paper.isbn);
-    if (paper.abstract) item.setField("abstractNote", paper.abstract);
+    // A Bookshelf record without a DOI is found only through its address.
+    if (paper.pmid && !paper.doi && paper.url) trySetField(item, "url", paper.url);
+    if (abstract) item.setField("abstractNote", abstract);
   }
 
   // Extra field for additional identifiers
@@ -140,11 +147,35 @@ async function addTranslatedItem(paper: PaperResult): Promise<Zotero.Item> {
   return item;
 }
 
+/** Authors for an item saved without any, as a change to ask about. Certain only by the rules of AutoUpdate. */
+async function proposeAuthors(item: Zotero.Item, paper: PaperResult, fills: ItemPlan[]) {
+  if (item.getCreators().length > 0 || paper.authors.length === 0 || fills.some(f => f.itemId === item.id)) return;
+  if ((item as any).deleted || (item.libraryID !== undefined && item.libraryID !== Zotero.Libraries.userLibraryID)) return;
+  const own = factsOf(item);
+  if (titleConflict(own.title, paper.title) || contradicts(own, paper)) return; // another work
+  try {
+    const draft = item.clone() as Zotero.Item;
+    await addAuthorsToItem(draft, paper, false);
+    const authors = creatorsOf(draft);
+    if (authors.length === 0) return;
+    const sameId = sameDoi(own.doi, paper.doi) || (!!own.pmid && own.pmid === paper.pmid)
+      || (own.itemType === "book" && isbnCores(own.isbn ?? "").some(x => isbnCores(paper.isbn ?? "").includes(x)));
+    const reason = !sameId ? "the record was found by its title only"
+      : certainMatch(own, paper, true) && titlesAgree(own.title, paper.title) ? "" : "the record may be another work";
+    fills.push(planFor(item, [{
+      field: "creators", old: [], new: authors, source: paper.sources.join(", "), certain: !reason, ...(reason ? { reason } : {}),
+    }]));
+  } catch (e) {
+    Zotero.log("[InstantCite] Missing authors could not be proposed: " + e);
+  }
+}
+
 /** Add authors to a Zotero item and save */
-async function addAuthorsToItem(item: Zotero.Item, paper: PaperResult) {
+async function addAuthorsToItem(item: Zotero.Item, paper: PaperResult, save = true) {
   ensureActive();
   const validAuthors = paper.authors.filter(a => a.name.trim() !== "");
   for (const author of validAuthors) {
+    const creatorType = roleFor(item, author.creatorType);
     // Prefer structured data the API already gave us — bypass heuristics.
     // Only fall through to parseAuthorName/isCorporateAuthor when the source
     // provided nothing but a free-form string (DOAJ, Open Library).
@@ -154,14 +185,14 @@ async function addAuthorsToItem(item: Zotero.Item, paper: PaperResult) {
       if (author.isCorporate) {
         item.setCreator(item.getCreators().length, {
           lastName: (author.lastName || author.name).trim(),
-          creatorType: author.creatorType || "author",
+          creatorType,
           fieldMode: 1,
         } as any);
       } else {
         item.setCreator(item.getCreators().length, {
           firstName: (author.firstName || "").trim(),
           lastName: (author.lastName || "").trim(),
-          creatorType: author.creatorType || "author",
+          creatorType,
         });
       }
       continue;
@@ -171,7 +202,7 @@ async function addAuthorsToItem(item: Zotero.Item, paper: PaperResult) {
     if (isCorporateAuthor(author.name)) {
       item.setCreator(item.getCreators().length, {
         lastName: author.name,
-        creatorType: "author",
+        creatorType,
         fieldMode: 1,
       } as any);
     } else {
@@ -179,11 +210,19 @@ async function addAuthorsToItem(item: Zotero.Item, paper: PaperResult) {
       item.setCreator(item.getCreators().length, {
         firstName,
         lastName,
-        creatorType: "author",
+        creatorType,
       });
     }
   }
-  await item.saveTx();
+  if (save) await item.saveTx();
+}
+
+/** The record's role, or contributor where the item type has no such creator. */
+function roleFor(item: Zotero.Item, role = "author"): string {
+  const types = (Zotero as any).CreatorTypes;
+  if (role === "author" || !types?.isValidForItemType) return role;
+  return types.isValidForItemType(types.getID(role), (Zotero as any).ItemTypes.getID(item.itemType))
+    ? role : "contributor";
 }
 
 /** Safely set a field, ignoring errors for unsupported fields */

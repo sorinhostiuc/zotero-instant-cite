@@ -1,3 +1,4 @@
+import { expectReply } from "../utils/reply";
 import { expandPages } from "../utils/match";
 import { fetchJSON, fetchXML } from "./base-client";
 import { buildFieldedQuery, hasFieldedTerms } from "../utils/advanced-search";
@@ -27,6 +28,7 @@ export async function searchPubMed(options: SearchOptions): Promise<SearchRespon
 
   const searchUrl = `${ESEARCH_URL}?db=pubmed&term=${encodeURIComponent(term)}&retmax=${maxResults}&retmode=json`;
   const searchData = await fetchJSON<any>(searchUrl);
+  expectReply(searchData?.esearchresult);
   const pmids: string[] = searchData?.esearchresult?.idlist ?? [];
   const totalCount = parseInt(searchData?.esearchresult?.count ?? "0", 10);
 
@@ -63,33 +65,13 @@ function parsePubMedXMLDoc(doc: Document): PaperResult[] {
     const pmid = article.querySelector("PMID")?.textContent ?? "";
     const title = article.querySelector("ArticleTitle")?.textContent ?? "";
 
-    // Authors (including corporate/collaborative group names)
-    const authorNodes = article.querySelectorAll("AuthorList Author");
-    const authors: Author[] = [];
-    for (const an of authorNodes) {
-      const collectiveName = an.querySelector("CollectiveName")?.textContent;
-      if (collectiveName) {
-        authors.push({ name: collectiveName, lastName: collectiveName, isCorporate: true });
-        continue;
-      }
-      const lastName = an.querySelector("LastName")?.textContent ?? "";
-      const initials = an.querySelector("Initials")?.textContent ?? "";
-      const affNode = an.querySelector("AffiliationInfo Affiliation");
-      const name = `${lastName} ${initials}`.trim();
-      if (name) {
-        authors.push({
-          name,
-          lastName,
-          firstName: initials,
-          affiliation: affNode?.textContent ?? undefined,
-        });
-      }
-    }
+    const authors = readAuthors(article.querySelectorAll("AuthorList Author"));
 
     // Year
+    // MedlineDate is free text: the year is not always first ("Winter 2000")
     const yearStr =
       article.querySelector("PubDate Year")?.textContent ??
-      article.querySelector("PubDate MedlineDate")?.textContent?.slice(0, 4) ??
+      article.querySelector("PubDate MedlineDate")?.textContent?.match(/\b(?:1[5-9]|20)\d\d\b/)?.[0] ??
       "0";
     const year = parseInt(yearStr, 10);
     const online = parseInt(article.querySelector("ArticleDate Year")?.textContent ?? "", 10);
@@ -122,15 +104,7 @@ function parsePubMedXMLDoc(doc: Document): PaperResult[] {
       }
     }
 
-    // Abstract
-    const abstractParts = article.querySelectorAll("Abstract AbstractText");
-    let abstract = "";
-    for (const part of abstractParts) {
-      const label = part.getAttribute("Label");
-      if (label) abstract += `${label}: `;
-      abstract += (part.textContent ?? "") + " ";
-    }
-    abstract = abstract.trim();
+    const abstract = readAbstract(article);
 
     results.push({
       id: `pubmed:${pmid}`,
@@ -146,11 +120,83 @@ function parsePubMedXMLDoc(doc: Document): PaperResult[] {
       pages,
       doi,
       pmid,
-      abstract: abstract || undefined,
+      abstract,
+      statedType: "journalArticle",
       isOpenAccess: false, // PubMed doesn't directly provide OA status
       sources: ["PubMed"],
     });
   }
 
+  // Books and book chapters (StatPearls, NCBI Bookshelf) come in their own element.
+  for (const book of doc.querySelectorAll("PubmedBookArticle > BookDocument")) {
+    results.push(parseBookDocument(book));
+  }
+
   return results;
+}
+
+function parseBookDocument(node: Element): PaperResult {
+  const text = (selector: string) => node.querySelector(selector)?.textContent ?? "";
+  const pmid = text(":scope > PMID");
+  const bookTitle = text("Book > BookTitle");
+  const chapter = text(":scope > ArticleTitle");
+  const accession = text('ArticleIdList > ArticleId[IdType="bookaccession"]');
+  const publisher = text("Book > Publisher > PublisherName") || undefined;
+  return {
+    id: `pubmed:${pmid}`,
+    title: chapter || bookTitle,
+    authors: [
+      ...readAuthors(node.querySelectorAll('AuthorList[Type="authors"] > Author')),
+      ...readAuthors(node.querySelectorAll('AuthorList[Type="editors"] > Author'), "editor"),
+    ],
+    year: parseInt(text("Book > PubDate > Year") || "0", 10),
+    journal: chapter ? bookTitle : publisher ?? "",
+    publisher,
+    place: text("Book > Publisher > PublisherLocation") || undefined,
+    isbn: text("Book > Isbn") || undefined,
+    url: accession ? `https://www.ncbi.nlm.nih.gov/books/${accession}/` : undefined,
+    pmid,
+    abstract: readAbstract(node),
+    itemType: chapter ? "bookSection" : "book",
+    isOpenAccess: false,
+    sources: ["PubMed"],
+  };
+}
+
+function readAuthors(nodes: Iterable<Element>, creatorType?: string): Author[] {
+  const authors: Author[] = [];
+    for (const an of nodes) {
+      const collectiveName = an.querySelector("CollectiveName")?.textContent;
+      if (collectiveName) {
+        authors.push({ name: collectiveName, lastName: collectiveName, isCorporate: true, ...(creatorType && { creatorType }) });
+        continue;
+      }
+      const lastName = an.querySelector("LastName")?.textContent ?? "";
+      const initials = an.querySelector("Initials")?.textContent ?? "";
+      const suffix = an.querySelector("Suffix")?.textContent ?? "";
+      const affNode = an.querySelector("AffiliationInfo Affiliation");
+      const name = `${lastName} ${initials}`.trim();
+      if (name) {
+        authors.push({
+          name,
+          lastName,
+          firstName: [initials, suffix].filter(Boolean).join(", "),
+          affiliation: affNode?.textContent ?? undefined,
+          ...(creatorType && { creatorType }),
+        });
+      }
+    }
+  return authors;
+}
+
+/** Sections stay on their own lines, each under its label. */
+function readAbstract(node: Element): string | undefined {
+  let abstract = "";
+  for (const part of node.querySelectorAll("Abstract AbstractText")) {
+    const label = part.getAttribute("Label");
+    if (label) abstract += `${label}: `;
+    // The XML parser has read the markup: what is left is text.
+    abstract += (part.textContent ?? "").replace(/\s+/g, " ").trim() + "\n";
+  }
+  return abstract.trim() || undefined;
 }

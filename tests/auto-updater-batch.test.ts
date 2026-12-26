@@ -41,7 +41,7 @@ function add(fields: Record<string, string>, type = "journalArticle", creators: 
   library.push(item);
   return item;
 }
-const article = (o: Record<string, any> = {}) => rec({ title: TITLE, authors: [au("Ionescu", "Ana")], year: 2020, doi: DOI, ...o });
+const article = (o: Record<string, any> = {}) => rec({ title: TITLE, authors: [au("Ionescu", "Ana")], year: 2020, doi: DOI, statedType: "journalArticle", ...o });
 
 /** Scan, then apply what the preview ticks on its own (or everything it allows). */
 async function run(all = false) {

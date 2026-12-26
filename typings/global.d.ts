@@ -7,9 +7,11 @@ declare namespace Zotero {
   let InstantCite: any;
 
   class Item {
+    clone(): Item;
     constructor(itemType: string);
     libraryID: number;
     id: number;
+    readonly itemType: string;
     setField(field: string, value: string): void;
     setCreator(
       index: number,

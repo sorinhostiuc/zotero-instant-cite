@@ -23,7 +23,12 @@ export async function fetchJSON<T>(url: string, timeoutMs = getDefaultTimeout())
 export async function fetchXML(url: string, timeoutMs = getDefaultTimeout()): Promise<Document> {
   const text = await httpGet(url, timeoutMs);
   const parser = new DOMParser();
-  return parser.parseFromString(text, "text/xml");
+  const doc = parser.parseFromString(text, "text/xml");
+  // A broken reply would otherwise read as a search with no results
+  if (doc.getElementsByTagName("parsererror").length > 0) {
+    throw new Error(`invalid XML in the reply from ${redactSecrets(url).slice(0, 100)}`);
+  }
+  return doc;
 }
 
 async function httpGet(url: string, timeoutMs: number): Promise<string> {
@@ -40,7 +45,7 @@ async function httpGet(url: string, timeoutMs: number): Promise<string> {
         // Zotero.HTTP.request otherwise retries 429/5xx answers (honoring
         // Retry-After, then backing off up to 5 min) for up to an hour, which
         // left the whole search waiting minutes on one throttled source.
-        // safeSearch already retries a 429 once.
+        // The one retry of a 429 is safeSearch's, which says so.
         errorDelayMax: 0,
         noRetryOnThrottle: true,
       });
@@ -88,7 +93,7 @@ function formatHTTPError(status: number, statusText = "", body = ""): string {
 
 /** Mask API keys carried in a URL (Zotero.HTTP puts the URL in its error text). */
 export function redactSecrets(text: string): string {
-  return text.replace(/([?&](?:api_key|apikey|key|token)=)[^&\s"']*/gi, "$1***");
+  return text.replace(/([?&](?:api_key|apikey|key|token|mailto|email)=)[^&\s"']*/gi, "$1***");
 }
 
 function sanitizeHTTPError(err: any): Error {
@@ -98,7 +103,9 @@ function sanitizeHTTPError(err: any): Error {
     const code = status?.[1] || status?.[2] || "403";
     return new Error(`HTTP ${code}: blocked by Cloudflare challenge`);
   }
-  const cleaned = stripHTML(message).replace(/\s+/g, " ").trim();
+  // A long address would push the status past the cut below
+  const cleaned = stripHTML(message).replace(/\s+/g, " ").trim()
+    .replace(/https?:\/\/[^\s"']{100,}/g, url => url.slice(0, 100) + "...");
   return new Error(cleaned.length > 300 ? cleaned.slice(0, 300) + "..." : cleaned);
 }
 

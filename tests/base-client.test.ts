@@ -18,6 +18,14 @@ describe("PaperResult type", () => {
 describe("fetchJSON through Zotero.HTTP", () => {
   afterEach(() => vi.unstubAllGlobals());
 
+  it("keeps the status of a failed request with a long address", async () => {
+    const url = "https://example.org/search?q=" + "a".repeat(600);
+    const request = vi.fn(async () => { throw new Error(`HTTP GET ${url} failed with status code 404`); });
+    vi.stubGlobal("Zotero", { HTTP: { request }, Prefs: { get: () => undefined }, log: () => {} });
+
+    await expect(fetchJSON(url)).rejects.toThrow(/failed with status code 404$/);
+  });
+
   it("turns off Zotero's automatic 429/5xx retries", async () => {
     // Left on, Zotero.HTTP.request keeps retrying a throttled source for up
     // to an hour and the search waits minutes for it.

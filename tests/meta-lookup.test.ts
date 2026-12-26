@@ -5,7 +5,7 @@ vi.mock("../src/modules/api/europepmc", () => ({ searchEuropePMC: vi.fn() }));
 vi.mock("../src/modules/api/pubmed", () => ({ searchPubMed: vi.fn() }));
 vi.mock("../src/modules/api/doaj", () => ({ searchDOAJ: vi.fn() }));
 vi.mock("../src/modules/search-orchestrator", async (orig) => ({ ...(await orig<any>()), orchestrateSearch: vi.fn() }));
-vi.mock("../src/modules/preferences", () => ({}));
+vi.mock("../src/modules/preferences", () => ({ getDisabledSources: () => [] }));
 
 import { lookupCrossRefDOI, searchCrossRef } from "../src/modules/api/crossref";
 import { searchEuropePMC } from "../src/modules/api/europepmc";

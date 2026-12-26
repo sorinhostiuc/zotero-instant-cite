@@ -1,4 +1,6 @@
+import { expectReply } from "../utils/reply";
 import { fetchJSON, redactSecrets } from "./base-client";
+import { cleanAbstract } from "../../utils/abstract-text";
 import { getOpenAlexApiKey } from "../preferences";
 import type { PaperResult, SearchOptions, SearchResponse, Author } from "./types";
 
@@ -74,7 +76,8 @@ export async function lookupOpenAlexWork(id: string): Promise<SearchResponse> {
   const query = params.toString();
   const url = `${BASE_URL}/${encodeURIComponent(id.toUpperCase())}${query ? "?" + query : ""}`;
   const work = await fetchJSON<any>(url);
-  const results = work?.id ? parseOpenAlexResults({ results: [work] }) : [];
+  expectReply(work?.id);
+  const results = parseOpenAlexResults({ results: [work] });
   return { source: "OpenAlex", results, totalCount: results.length, searchTimeMs: Date.now() - start };
 }
 
@@ -117,6 +120,7 @@ export function parseOpenAlexResults(data: any): PaperResult[] {
     return {
       id: `openalex:${work.id}`,
       itemType,
+      statedType: openAlexStatedType(work.type, source?.type),
       isbn,
       title: work.title ?? "",
       authors,
@@ -150,6 +154,13 @@ const OPENALEX_ITEM_TYPES: Record<string, string> = {
   "reference-entry": "bookSection",
 };
 
+/** An article is what its host says it is; anything else is left unsaid. */
+function openAlexStatedType(type?: string, host?: string): string | undefined {
+  if (type === "preprint") return "preprint";
+  if ((type === "article" || type === "review") && host === "journal") return "journalArticle";
+  return type === "article" && host === "conference" ? "conferencePaper" : undefined;
+}
+
 /** Reconstruct abstract from OpenAlex inverted index format */
 export function reconstructAbstract(invertedIndex: Record<string, number[]>): string {
   const words: [number, string][] = [];
@@ -159,5 +170,5 @@ export function reconstructAbstract(invertedIndex: Record<string, number[]>): st
     }
   }
   words.sort((a, b) => a[0] - b[0]);
-  return words.map(([, word]) => word).join(" ");
+  return cleanAbstract(words.map(([, word]) => word).join(" "));
 }

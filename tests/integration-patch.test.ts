@@ -1,15 +1,18 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../src/modules/search-dialog", () => ({
   openSearchDialogForCitation: vi.fn(),
   prepareSearchDialogForPendingCitation: vi.fn(),
 }));
 
+vi.mock("../src/modules/dialog-window-manager", () => ({ dialogWindowLoading: vi.fn(() => null) }));
+
 vi.mock("../src/modules/preferences", () => ({
   isInterceptCitations: vi.fn(() => true),
 }));
 
-import { prepareSearchDialogForPendingCitation } from "../src/modules/search-dialog";
+import { dialogWindowLoading } from "../src/modules/dialog-window-manager";
+import { openSearchDialogForCitation, prepareSearchDialogForPendingCitation } from "../src/modules/search-dialog";
 import {
   addDocumentItemIds,
   getDocumentItemIds,
@@ -215,5 +218,65 @@ describe("integration patch addCitation fast path", () => {
     unpatchCitationDialog();
     vi.clearAllMocks();
     delete (globalThis as any).Zotero;
+  });
+
+  describe("while the search window loads", () => {
+    const tick = () => new Promise(r => setTimeout(r, 0));
+    let loaded: () => void;
+    beforeEach(() => {
+      vi.mocked(prepareSearchDialogForPendingCitation).mockClear();
+      vi.mocked(openSearchDialogForCitation).mockClear();
+      vi.mocked(dialogWindowLoading).mockReturnValueOnce(new Promise<void>(r => { loaded = r; }));
+    });
+    const command = () => ({ _doc: { cursorInField: async () => null }, _session: { data: { prefs: {} }, init: async () => {}, cite: vi.fn(async () => []) } });
+
+    it("does not close it for Add Citation, and drops a second command", async () => {
+      const { Interface } = installFakeZotero(vi.fn());
+      patchCitationDialog();
+      const first = command(), second = command();
+      const cmd = Interface.prototype.addCitation.call(first);
+      await tick();
+      expect(prepareSearchDialogForPendingCitation).not.toHaveBeenCalled();
+      await Interface.prototype.addCitation.call(second);
+      expect(second._session.cite).not.toHaveBeenCalled();
+      loaded();
+      await cmd;
+      expect(prepareSearchDialogForPendingCitation).toHaveBeenCalledTimes(1);
+      expect(first._session.cite).toHaveBeenCalledTimes(1);
+    });
+
+    it("does not replace it for an edit before it has loaded", async () => {
+      installFakeZotero(vi.fn());
+      patchCitationDialog();
+      void (Zotero as any).Integration.displayDialog("x", "", { citation: { citationItems: [] } }, "citation");
+      await tick();
+      expect(openSearchDialogForCitation).not.toHaveBeenCalled();
+      loaded();
+      await tick();
+      expect(openSearchDialogForCitation).toHaveBeenCalledTimes(1);
+    });
+
+    it("leaves both to Zotero when the add-on is disabled meanwhile", async () => {
+      const originalAddCitation = vi.fn();
+      const { Interface } = installFakeZotero(originalAddCitation);
+      const originalDialog = (Zotero as any).Integration.displayDialog;
+      patchCitationDialog();
+      const cmd = Interface.prototype.addCitation.call(command());
+      await tick();
+      unpatchCitationDialog();
+      loaded();
+      await cmd;
+      expect(originalAddCitation).toHaveBeenCalledTimes(1);
+
+      patchCitationDialog();
+      vi.mocked(dialogWindowLoading).mockReturnValueOnce(new Promise<void>(r => { loaded = r; }));
+      const dialog = (Zotero as any).Integration.displayDialog("x", "", { citation: { citationItems: [] } }, "citation");
+      await tick();
+      unpatchCitationDialog();
+      loaded();
+      await dialog;
+      expect(originalDialog).toHaveBeenCalledTimes(1);
+      expect(openSearchDialogForCitation).not.toHaveBeenCalled();
+    });
   });
 });

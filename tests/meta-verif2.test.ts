@@ -7,7 +7,7 @@ vi.mock("../src/modules/api/doaj", () => ({ searchDOAJ: vi.fn() }));
 vi.mock("../src/modules/api/open-library", () => ({ searchOpenLibrary: vi.fn(async () => ({ results: [] })) }));
 vi.mock("../src/modules/api/google-books", () => ({ searchGoogleBooks: vi.fn(async () => ({ results: [] })) }));
 vi.mock("../src/modules/search-orchestrator", async (orig) => ({ ...(await orig<any>()), orchestrateSearch: vi.fn() }));
-vi.mock("../src/modules/preferences", () => ({ isAutoDownloadPDF: () => false }));
+vi.mock("../src/modules/preferences", () => ({ isAutoDownloadPDF: () => false, getDisabledSources: () => [] }));
 vi.mock("../src/modules/api/web-page", () => ({ translatorItemForSaving: vi.fn() }));
 import { lookupCrossRefDOI, searchCrossRef } from "../src/modules/api/crossref";
 import { searchEuropePMC } from "../src/modules/api/europepmc";
@@ -212,7 +212,7 @@ describe("N3 names in comparisons", () => {
     expect(samePerson(P("Hans", "Müller"), P("H", "Mueller"))).toBe(true);
     expect(samePerson(P("Hans", "Muller"), P("Hans", "Mueller"))).toBe(false);
   });
-  it("leaves the way creators are written alone", () => expect(isCorporateAuthor("Ana Betancourt")).toBe(true));
+  it("writes such a person as a person", () => expect(isCorporateAuthor("Ana Betancourt")).toBe(false));
   it("still knows a court", () => expect(shareAuthor([P("John", "Court")], [{ name: "Supreme Court" }])).toBe(false));
 });
 

@@ -6,6 +6,7 @@
  * with its own checkbox and nothing is written until the user clicks Apply.
  */
 
+import { consentOrSay, SourceAccess } from "./source-consent";
 import {
   applyDoiFindings,
   scanLibraryForDoiIssues,
@@ -21,14 +22,14 @@ const DIALOG_FEATURES = "chrome,centerscreen,resizable=yes,width=920,height=660"
 
 type MainWindowWithOpenDialog = Window & { openDialog: (...args: any[]) => Window };
 
-export function openDoiFixerDialog(mainWindow: MainWindowWithOpenDialog): Window {
+export function openDoiFixerDialog(mainWindow: MainWindowWithOpenDialog, access = new SourceAccess()): Window {
   const win = mainWindow.openDialog(DIALOG_URL, DIALOG_NAME, DIALOG_FEATURES);
   trackWindow(win);
-  win.addEventListener("load", () => { void runDialog(win); }, { once: true } as any);
+  win.addEventListener("load", () => { void runDialog(win, access); }, { once: true } as any);
   return win;
 }
 
-async function runDialog(win: Window) {
+async function runDialog(win: Window, access: SourceAccess) {
   const doc = win.document;
   const el = (id: string) => doc.getElementById(id);
 
@@ -54,6 +55,7 @@ async function runDialog(win: Window) {
   let findings: DoiFinding[] = [];
   try {
     findings = await scanLibraryForDoiIssues({
+      access,
       shouldCancel: () => op.cancelled,
       onProgress: (done, total, phase) => {
         if (op.cancelled) return;
@@ -356,5 +358,9 @@ function renderOutcomes(
 export function runDoiFixerWithUI(): void {
   const mainWin = Zotero.getMainWindow() as MainWindowWithOpenDialog | null;
   if (!mainWin) return;
-  openDoiFixerDialog(mainWin);
+  const access = new SourceAccess();
+  const alone = !["PubMed", "EuropePMC", "OpenLibrary", "DOAJ"].some(s => access.allows(s));
+  const why = "check every DOI" + (alone ? "; no other service is contacted" : "");
+  if (!consentOrSay(access, "Fix DOIs", [{ sources: ["CrossRef"], why }])) return;
+  openDoiFixerDialog(mainWin, access);
 }

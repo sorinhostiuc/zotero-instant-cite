@@ -6,7 +6,7 @@ import { renderResults } from "../src/modules/result-renderer";
 import type { PaperResult } from "../src/modules/api/types";
 
 vi.mock("../src/modules/api/base-client", () => ({ fetchJSON: vi.fn(), fetchXML: vi.fn() }));
-vi.mock("../src/modules/preferences", () => ({ getOpenAlexApiKey: () => "" }));
+vi.mock("../src/modules/preferences", () => ({ getOpenAlexApiKey: () => "", getDisabledSources: () => [] }));
 
 const paper = (extra: Partial<PaperResult> = {}): PaperResult => ({
   id: "crossref:1", title: "T", authors: [], isOpenAccess: false, sources: ["CrossRef"], ...extra,
@@ -37,8 +37,8 @@ describe("fetchAbstract", () => {
       + "<AbstractText Label='RESULTS'>What.</AbstractText></Abstract></PubmedArticleSet>", "text/xml");
     vi.mocked(fetchXML).mockResolvedValue(xml as any);
     const p = paper({ pmid: "123", doi: "10.1/x" });
-    expect(await fetchAbstract(p)).toBe("BACKGROUND: Why. RESULTS: What.");
-    expect(p.abstract).toBe("BACKGROUND: Why. RESULTS: What.");
+    expect(await fetchAbstract(p)).toBe("BACKGROUND: Why.\nRESULTS: What.");
+    expect(p.abstract).toBe("BACKGROUND: Why.\nRESULTS: What.");
     expect(fetchJSON).not.toHaveBeenCalled();
   });
 

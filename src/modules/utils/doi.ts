@@ -183,3 +183,28 @@ export function authorsAgree(
   if (surnames.length === 0 || names.length === 0) return true;
   return surnames.some(s => names.some(n => n.includes(" " + s + " ")));
 }
+
+export function safeDecode(text: string): string {
+  try {
+    return decodeURIComponent(text);
+  } catch {
+    return text;
+  }
+}
+
+const CLOSERS: Record<string, string> = { ")": "(", "]": "[", "}": "{", ">": "<" };
+
+/**
+ * Cut the punctuation that follows a DOI in running text. A closing bracket
+ * stays when the DOI opened it: brackets are legal DOI characters.
+ */
+export function trimDoiTail(raw: string): string {
+  let doi = raw.trim();
+  for (;;) {
+    const last = doi.slice(-1);
+    const open = CLOSERS[last];
+    const unbalanced = open !== undefined && doi.split(last).length > doi.split(open).length;
+    if (!unbalanced && !/[.,;:'"\u00bb\u201d\u2019]/.test(last)) return doi;
+    doi = doi.slice(0, -1).trimEnd();
+  }
+}

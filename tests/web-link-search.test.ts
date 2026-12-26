@@ -87,14 +87,17 @@ describe("web link search", () => {
   it("reads the page when the DOI is unknown to CrossRef and PubMed", async () => {
     const url = "https://zenodo.org/doi/10.5281/zenodo.1234567";
     const result = await orchestrateSearch({ query: url });
-    expect(translateWebPage).toHaveBeenCalledWith(url);
+    expect(translateWebPage).toHaveBeenCalledWith(url, expect.anything());
     expect(result.papers.map(p => p.title)).toEqual(["Page record"]);
   });
 
   it("reads pages without identifiers even with every source disabled", async () => {
     const url = "https://www.mdpi.com/2075-4418/11/2/123";
     const result = await orchestrateSearch({ query: url, sources: [] });
-    expect(translateWebPage).toHaveBeenCalledWith(url);
+    // CrossRef is off, so the page's own DOI is not looked up there
+    expect(translateWebPage).toHaveBeenCalledWith(url, expect.anything());
+    const gate = vi.mocked(translateWebPage).mock.calls[0][1]!;
+    expect([gate.allows("CrossRef"), gate.allows("PubMed")]).toEqual([false, false]);
     expect(searchZoteroLocal).not.toHaveBeenCalled();
     expect(result.papers).toHaveLength(1);
   });

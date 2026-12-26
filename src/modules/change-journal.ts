@@ -56,6 +56,8 @@ export interface ItemPlan {
   changes: PlannedChange[];
   /** All changes of the item or none (an item type change moves other fields). */
   atomic?: boolean;
+  /** The user picked this very item, so it may be in a group library. */
+  anyLibrary?: boolean;
   note?: string;
 }
 
@@ -76,6 +78,7 @@ export interface JournalEntry {
   libraryID: number;
   title: string;
   atomic?: boolean;
+  anyLibrary?: boolean;
   changes: JournalChange[];
   error?: string;
 }
@@ -203,6 +206,7 @@ export function resolvePlan(plan: ItemPlan, chosen: (c: PlannedChange) => boolea
   return {
     itemId: plan.itemId, key: plan.key, libraryID: plan.libraryID, title: plan.title,
     ...(plan.atomic ? { atomic: true } : {}),
+    ...(plan.anyLibrary ? { anyLibrary: true } : {}),
     changes,
   };
 }
@@ -289,9 +293,9 @@ function isKnownField(field: unknown): boolean {
 // ─── Saving ────────────────────────────────────────────────────────────
 
 /** Why the add-on's tools must leave an item alone, or "". */
-function refusal(item: any): string {
+function refusal(item: any, anyLibrary = false): string {
   if (!item) return "The item is no longer in the library.";
-  if (item.libraryID !== undefined && item.libraryID !== Zotero.Libraries.userLibraryID) {
+  if (!anyLibrary && item.libraryID !== undefined && item.libraryID !== Zotero.Libraries.userLibraryID) {
     return "The item is in another library.";
   }
   return item.deleted ? "The item is in the Trash." : "";
@@ -302,7 +306,7 @@ function refusal(item: any): string {
  * is skipped and says so. Throws when nothing could be saved.
  */
 export async function saveItemChanges(item: any, entry: JournalEntry, op?: Operation): Promise<void> {
-  const why = refusal(item);
+  const why = refusal(item, entry.anyLibrary);
   if (why) {
     for (const c of entry.changes) Object.assign(c, { status: "skipped", message: why });
     return;
@@ -409,7 +413,7 @@ export function planRestore(data: JournalData): ItemPlan[] {
     const written = entry.changes.filter(c => c.status !== "skipped");
     if (written.length === 0) continue;
     const item = findJournalItem(entry);
-    const why = refusal(item);
+    const why = refusal(item, entry.anyLibrary);
     if (why) {
       plans.push({
         ...entry, atomic: false, changes: written.map(c => ({
@@ -429,7 +433,9 @@ export function planRestore(data: JournalData): ItemPlan[] {
         ...(untouched ? {} : { reason: "edited after the correction" }),
       });
     }
-    if (changes.length > 0) plans.push(planFor(item, changes, entry.atomic ? { atomic: true } : {}));
+    if (changes.length > 0) plans.push(planFor(item, changes, {
+      ...(entry.atomic ? { atomic: true } : {}), ...(entry.anyLibrary ? { anyLibrary: true } : {}),
+    }));
   }
   return plans;
 }

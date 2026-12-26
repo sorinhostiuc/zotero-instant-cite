@@ -1,7 +1,11 @@
 import { fetchJSON, fetchXML } from "./base-client";
 import { reconstructAbstract } from "./openalex";
 import { getOpenAlexApiKey } from "../preferences";
+import { refusalMessage, SourceAccess } from "../source-consent";
 import type { PaperResult } from "./types";
+import { cleanAbstract } from "../../utils/abstract-text";
+
+export { cleanAbstract };
 
 const PUBMED_EFETCH = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi";
 const OPENALEX_WORKS = "https://api.openalex.org/works";
@@ -26,8 +30,10 @@ export function canFetchAbstract(paper: PaperResult): boolean {
  * own abstract wins; otherwise the sources are tried one after another and the
  * first non-empty answer is kept on the paper, so saving it carries the text.
  */
-export function fetchAbstract(paper: PaperResult): Promise<string | undefined> {
-  if (paper.abstract?.trim()) return Promise.resolve(paper.abstract.trim());
+export function fetchAbstract(paper: PaperResult, access = new SourceAccess()): Promise<string | undefined> {
+  // Each source cleans its text as it hands it over: nothing is cleaned twice.
+  const own = paper.abstract?.trim();
+  if (own) return Promise.resolve(paper.abstract = own);
   const cached = cache.get(paper.id);
   if (cached) {
     return cached.then(text => {
@@ -35,7 +41,7 @@ export function fetchAbstract(paper: PaperResult): Promise<string | undefined> {
       return text;
     });
   }
-  const pending = lookupAbstract(paper).then(text => {
+  const pending = lookupAbstract(paper, access).then(text => {
     if (text) paper.abstract = text;
     else cache.delete(paper.id); // a later click may find it once a source recovers
     return text;
@@ -48,11 +54,39 @@ export function clearAbstractCache(): void {
   cache.clear();
 }
 
-async function lookupAbstract(paper: PaperResult): Promise<string | undefined> {
-  const fetchers: Fetcher[] = [fromPubMed, fromOpenAlex, fromEuropePMC, fromCrossRef, fromSemanticScholar];
+const FETCHERS: Array<{ source: string; applies: (p: PaperResult) => unknown; run: Fetcher }> = [
+  { source: "PubMed", applies: p => p.pmid, run: fromPubMed },
+  { source: "OpenAlex", applies: p => p.openalexId || p.doi, run: fromOpenAlex },
+  { source: "EuropePMC", applies: p => p.doi || p.pmid, run: fromEuropePMC },
+  { source: "CrossRef", applies: p => p.doi, run: fromCrossRef },
+  { source: "SemanticScholar", applies: p => p.doi, run: fromSemanticScholar },
+];
+
+/** The sources with a switch of their own that could hold this abstract but may not be asked. */
+function offSources(paper: PaperResult, access: SourceAccess): string[] {
+  return FETCHERS.filter(f => f.source !== "SemanticScholar" && f.applies(paper) && !access.allows(f.source))
+    .map(f => f.source);
+}
+
+/** What to show when no abstract came back. */
+export function noAbstractMessage(paper: PaperResult, access: SourceAccess): string {
+  const off = offSources(paper, access);
+  if (off.length === 0) return "No abstract found for this reference.";
+  return FETCHERS.some(f => f.applies(paper) && access.allows(f.source))
+    ? `No abstract found in the selected sources (switched off: ${off.join(", ")}).`
+    : `No abstract fetched: ${refusalMessage(off)}.`;
+}
+
+async function lookupAbstract(paper: PaperResult, access: SourceAccess): Promise<string | undefined> {
+  const applicable = FETCHERS.filter(f => f.applies(paper));
+  if (!applicable.some(f => access.allows(f.source))) {
+    access.require("Fetching this abstract",
+      offSources(paper, access).map(source => ({ source, why: "look for the abstract" })));
+  }
+  const fetchers = applicable.filter(f => access.allows(f.source)).map(f => f.run);
   for (const fetcher of fetchers) {
     try {
-      const text = cleanAbstract(await fetcher(paper));
+      const text = (await fetcher(paper))?.trim();
       if (text) return text;
     } catch (e) {
       if (typeof Zotero !== "undefined") Zotero.log("[InstantCite] Abstract lookup failed: " + e);
@@ -68,7 +102,8 @@ async function fromPubMed(paper: PaperResult): Promise<string | undefined> {
   let text = "";
   for (const part of Array.from(xml.querySelectorAll("Abstract AbstractText"))) {
     const label = part.getAttribute("Label");
-    text += (label ? `${label}: ` : "") + (part.textContent ?? "") + " ";
+    // The XML parser has read the markup: what is left is text.
+    text += (label ? `${label}: ` : "") + (part.textContent ?? "").replace(/\s+/g, " ").trim() + "\n";
   }
   return text;
 }
@@ -89,7 +124,7 @@ async function fromEuropePMC(paper: PaperResult): Promise<string | undefined> {
   if (!query) return undefined;
   const params = new URLSearchParams({ query, resultType: "core", format: "json", pageSize: "1" });
   const data = await fetchJSON<any>(`${EUROPEPMC_SEARCH}?${params}`, ABSTRACT_TIMEOUT_MS);
-  return data?.resultList?.result?.[0]?.abstractText;
+  return cleanAbstract(data?.resultList?.result?.[0]?.abstractText);
 }
 
 async function fromCrossRef(paper: PaperResult): Promise<string | undefined> {
@@ -97,34 +132,17 @@ async function fromCrossRef(paper: PaperResult): Promise<string | undefined> {
   const url = `${CROSSREF_WORKS}/${doiPath(paper.doi)}?mailto=${encodeURIComponent(MAILTO)}`;
   const data = await fetchJSON<any>(url, ABSTRACT_TIMEOUT_MS);
   // JATS abstracts often open with a bare "Abstract" heading
-  return data?.message?.abstract?.replace(/<jats:title>\s*Abstract\s*<\/jats:title>/i, "");
+  return cleanAbstract(data?.message?.abstract?.replace(/<jats:title>\s*Abstract\s*<\/jats:title>/i, ""));
 }
 
 async function fromSemanticScholar(paper: PaperResult): Promise<string | undefined> {
   if (!paper.doi) return undefined;
   const url = `${S2_PAPER}/DOI:${doiPath(paper.doi)}?fields=abstract`;
   const data = await fetchJSON<any>(url, ABSTRACT_TIMEOUT_MS);
-  return data?.abstract ?? undefined;
+  return cleanAbstract(data?.abstract);
 }
 
 /** DOI as a URL path: each segment escaped, the slashes kept. */
 function doiPath(doi: string): string {
   return doi.split("/").map(encodeURIComponent).join("/");
-}
-
-const ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: "\"", apos: "'", nbsp: " " };
-
-/** Plain text from the markup the sources wrap abstracts in (JATS, HTML). */
-export function cleanAbstract(raw: string | undefined | null): string {
-  if (!raw) return "";
-  return raw
-    .replace(/<\/(?:p|jats:p|h\d|jats:title|jats:sec|div)>/gi, " ")
-    .replace(/<[^>]+>/g, "")
-    .replace(/&#x([0-9a-f]+);/gi, (_, hex) => String.fromCodePoint(parseInt(hex, 16)))
-    .replace(/&#(\d+);/g, (_, dec) => String.fromCodePoint(parseInt(dec, 10)))
-    .replace(/&([a-z]+);/gi, (m, name) => ENTITIES[name.toLowerCase()] ?? m)
-    .replace(/\s+/g, " ")
-    .trim()
-    // OpenAlex and some publishers keep the heading as the first word
-    .replace(/^abstract\b[\s:.]*/i, "");
 }

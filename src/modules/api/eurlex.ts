@@ -1,4 +1,5 @@
-import type { PaperResult, SearchOptions, SearchResponse } from "./types";
+import { cleanAbstract } from "../../utils/abstract-text";
+import type { PaperResult, Author, SearchOptions, SearchResponse } from "./types";
 
 const SPARQL_ENDPOINT = "https://publications.europa.eu/webapi/rdf/sparql";
 const USER_AGENT = "ZoteroInstantCite/0.4 (mailto:sorin.hostiuc@umfcd.ro)";
@@ -87,7 +88,7 @@ interface SPARQLResponse {
   };
 }
 
-function parseSPARQLResults(data: SPARQLResponse): PaperResult[] {
+export function parseSPARQLResults(data: SPARQLResponse): PaperResult[] {
   const bindings = data?.results?.bindings ?? [];
   const seen = new Set<string>(); // Deduplicate by work URI
 
@@ -122,10 +123,10 @@ function parseSPARQLResults(data: SPARQLResponse): PaperResult[] {
       return {
         id: `eurlex:${cellarId || idx}`,
         title,
-        authors: [{ name: docType.institution }],
+        authors: issuerFromTitle(title),
         year,
         journal: docType.label,
-        abstract: rawTitle.length > title.length ? rawTitle : undefined,
+        abstract: rawTitle.length > title.length ? cleanAbstract(rawTitle) : undefined,
         citationCount: 0,
         isOpenAccess: true,
         sources: ["EUR-Lex"],
@@ -165,7 +166,25 @@ function extractYear(title: string): number {
 
 interface DocTypeInfo {
   label: string;
-  institution: string;
+}
+
+/**
+ * Who issued the act, only where the title says so. The kind of act does not:
+ * the Council, the Commission or the Central Bank all adopt regulations.
+ */
+function issuerFromTitle(title: string): Author[] {
+  const t = title.replace(/\s+/g, " ").trim();
+  const by = /^(?:(?:Delegated|Implementing) )?(?:Regulation|Directive|Decision|Recommendation)(?: \([A-Za-z, ]+\))?(?: No)? [\d/]+(?:\/[A-Z]+)? of (the European Parliament and of the Council|the Council|the Commission|the European Central Bank)\b/i
+    .exec(t)?.[1].toLowerCase();
+  const name = by === "the european parliament and of the council" ? "European Parliament and Council of the European Union"
+    : by === "the council" || /^Council (?:Implementing |Delegated )?(?:Regulation|Directive|Decision|Recommendation)\b/.test(t) ? "Council of the European Union"
+    : by === "the commission" || /^Commission (?:Implementing |Delegated )?(?:Regulation|Directive|Decision|Recommendation)\b/.test(t) ? "European Commission"
+    : by === "the european central bank" ? "European Central Bank"
+    : /^(?:Judgment|Order) of the General Court\b/i.test(t) ? "General Court of the European Union"
+    : /^(?:Judgment|Order) of the Court of First Instance\b/i.test(t) ? "Court of First Instance of the European Communities"
+    : /^(?:Judgment|Order) of the Court(?=\s*(?:$|[(.#,\u2014-]|of \d))/i.test(t) ? "Court of Justice of the European Union"
+    : "";
+  return name ? [{ name, isCorporate: true }] : [];
 }
 
 function detectDocType(title: string): DocTypeInfo {
@@ -175,26 +194,26 @@ function detectDocType(title: string): DocTypeInfo {
   const lower = kinds?.[0].replace(/^opinion of .*advocate$/, "opinion of advocate") ?? "";
 
   if (lower.includes("regulation")) {
-    return { label: "EU Regulation", institution: "European Parliament and Council" };
+    return { label: "EU Regulation" };
   }
   if (lower.includes("directive")) {
-    return { label: "EU Directive", institution: "European Parliament and Council" };
+    return { label: "EU Directive" };
   }
   if (lower.includes("decision")) {
-    return { label: "EU Decision", institution: "European Commission" };
+    return { label: "EU Decision" };
   }
   if (lower.includes("judgment") || lower.includes("order of the court")
     || lower.includes("order of the general")) {
-    return { label: "CJEU Case Law", institution: "Court of Justice of the EU" };
+    return { label: "CJEU Case Law" };
   }
   if (lower.includes("opinion of advocate")) {
-    return { label: "AG Opinion", institution: "Court of Justice of the EU" };
+    return { label: "AG Opinion" };
   }
   if (lower.includes("recommendation")) {
-    return { label: "EU Recommendation", institution: "European Commission" };
+    return { label: "EU Recommendation" };
   }
 
-  return { label: "EUR-Lex", institution: "European Union" };
+  return { label: "EUR-Lex" };
 }
 
 /** POST to SPARQL endpoint with fallback for test environment */

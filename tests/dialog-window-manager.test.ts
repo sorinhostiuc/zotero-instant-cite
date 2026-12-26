@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   __resetPersistentDialogWindowForTests,
   clearPersistentDialogWindow,
+  dialogWindowLoading,
   getPersistentDialogWindow,
   openFreshDialogWindow,
   openOrReuseDialogWindow,
@@ -121,4 +122,44 @@ describe("dialog-window-manager", () => {
     );
   });
 
+  const settled = async (p: Promise<void> | null) => {
+    let done = false;
+    void p?.then(() => { done = true; });
+    await new Promise(r => setTimeout(r, 5));
+    return done;
+  };
+
+  it("knows a window is loading until its page has loaded", async () => {
+    const win = createWindow();
+    openFreshDialogWindow({ openDialog: () => win } as any, vi.fn());
+    const loading = dialogWindowLoading();
+    (win as any).location = "about:blank";
+    win.dispatch("unload"); // the page replaces the blank one
+    expect(await settled(loading)).toBe(false);
+    win.dispatch("load");
+    expect(await settled(loading)).toBe(true);
+    expect(dialogWindowLoading()).toBeNull();
+  });
+
+  it("does not wait for a window closed while loading, nor for ever", async () => {
+    const win = createWindow();
+    openFreshDialogWindow({ openDialog: () => win } as any, vi.fn());
+    const loading = dialogWindowLoading();
+    (win as any).location = "about:blank";
+    win.closed = true;
+    win.dispatch("unload");
+    expect(await settled(loading)).toBe(true);
+    expect(dialogWindowLoading()).toBeNull();
+
+    vi.useFakeTimers();
+    try {
+      openFreshDialogWindow({ openDialog: () => createWindow() } as any, vi.fn());
+      let done = false;
+      void dialogWindowLoading()!.then(() => { done = true; });
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(done).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

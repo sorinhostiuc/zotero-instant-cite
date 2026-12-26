@@ -16,6 +16,7 @@
  * failed lookup never licenses a write.
  */
 
+import { refusalMessage, SourceAccess } from "./source-consent";
 import {
   DOI_BATCH_SIZE,
   lookupCrossRefDOI,
@@ -263,6 +264,7 @@ async function findItemByDoi(doi: string): Promise<any | null> {
 export interface ScanOptions {
   onProgress?: (done: number, total: number, phase: "resolve" | "search") => void;
   shouldCancel?: () => boolean;
+  access?: SourceAccess;
 }
 
 interface Candidate {
@@ -298,13 +300,13 @@ async function collectCandidates(): Promise<Candidate[]> {
 }
 
 /** Resolve one DOI on its own: CrossRef first, then Europe PMC. */
-async function resolveSingleDoi(doi: string): Promise<PaperResult | null> {
+async function resolveSingleDoi(doi: string, access: SourceAccess): Promise<PaperResult | null> {
   try {
     const resp = await lookupCrossRefDOI(doi);
     if (resp.results[0]) return resp.results[0];
   } catch { /* fall through to Europe PMC */ }
   try {
-    const resp = await searchEuropePMC({ query: europePmcDoiQuery(doi), maxResults: 1 });
+    const resp = await access.gate("EuropePMC", searchEuropePMC)({ query: europePmcDoiQuery(doi), maxResults: 1 });
     if (resp.results[0]) return resp.results[0];
   } catch { /* unresolvable */ }
   return null;
@@ -312,7 +314,7 @@ async function resolveSingleDoi(doi: string): Promise<PaperResult | null> {
 
 /** Find the article the item's title describes, so its real DOI can be read off. */
 async function findByTitle(
-  title: string, creators: any[],
+  title: string, creators: any[], access: SourceAccess,
 ): Promise<{ match: PaperResult | null; unanswered: boolean }> {
   let unanswered = false;
   if (title.length < 15) return { match: null, unanswered };
@@ -324,7 +326,7 @@ async function findByTitle(
     if (best) return { match: best, unanswered };
   } catch (e) { unanswered = !isNotFoundError(e); /* try Europe PMC */ }
   try {
-    const resp = await searchEuropePMC({ query, maxResults: 5 });
+    const resp = await access.gate("EuropePMC", searchEuropePMC)({ query, maxResults: 5 });
     const best = bestTitleMatch(title, resp.results.filter(r => authorsCompatible(creators, r.authors)));
     if (best) return { match: best, unanswered: false };
   } catch (e) { unanswered ||= !isNotFoundError(e); }
@@ -336,6 +338,9 @@ async function findByTitle(
  * Writes nothing — the caller decides what to apply.
  */
 export async function scanLibraryForDoiIssues(opts: ScanOptions = {}): Promise<DoiFinding[]> {
+  // Without CrossRef every DOI would look dead, so the scan does not run at all
+  const access = opts.access ?? new SourceAccess();
+  if (!access.allows("CrossRef")) throw new Error(`Nothing was checked: ${refusalMessage(["CrossRef"])}.`);
   const cancelled = () => opts.shouldCancel?.() === true;
   const candidates = await collectCandidates();
   const total = candidates.length;
@@ -362,7 +367,7 @@ export async function scanLibraryForDoiIssues(opts: ScanOptions = {}): Promise<D
     for (const c of chunk) {
       const hit = hits.get(c.doi.toLowerCase());
       // Absent from the batch is not proof of absence — confirm one by one.
-      resolved.set(c.itemId, hit ?? await resolveSingleDoi(c.doi));
+      resolved.set(c.itemId, hit ?? await resolveSingleDoi(c.doi, access));
       done++;
     }
     opts.onProgress?.(done, total, "resolve");
@@ -381,7 +386,7 @@ export async function scanLibraryForDoiIssues(opts: ScanOptions = {}): Promise<D
     if (cancelled()) return findings;
     const record = resolved.get(c.itemId) ?? null;
     const verdict = classifyDoiCheck(c.title, c.doi, record);
-    const { match: titleMatch, unanswered } = await findByTitle(c.title, c.item.getCreators?.() ?? []);
+    const { match: titleMatch, unanswered } = await findByTitle(c.title, c.item.getCreators?.() ?? [], access);
     if (cancelled()) return findings;
     const plan = planDoiFix({ verdict, oldDoi: c.doi, resolved: record, titleMatch });
 

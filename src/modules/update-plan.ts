@@ -3,7 +3,7 @@
 import type { PaperResult } from "./api/types";
 import { journalFile, planFor, readValue, showValue, type ItemPlan, type PlannedChange } from "./change-journal";
 import { sameDoi } from "./utils/doi";
-import { coversPages, expandPages, yearAgrees } from "./utils/match";
+import { coversPages, expandPages, recordType, TYPE_BOUND, typeWarning, UNKNOWN_TYPE, yearAgrees } from "./utils/match";
 
 export interface MatchResult {
   paper: PaperResult | null;
@@ -43,7 +43,9 @@ export function planUpdate(item: any, itemType: string, match: MatchResult, veri
     const old = readValue(item, field);
     if (old && !verify) return;
     const locked = never || (old ? unchecked : "");
-    const reason = locked || doubt || unchecked || (sure ? "" : "the record may be another work");
+    const typed = !TYPE_BOUND.has(field) ? ""
+      : typeWarning(itemType, recordType(paper)) || (old && !recordType(paper) ? UNKNOWN_TYPE : "");
+    const reason = locked || typed || doubt || unchecked || (sure ? "" : "the record may be another work");
     changes.push({
       field, old, new: value, source: match.source, certain: !reason,
       ...(locked ? { applicable: false } : {}), ...(reason ? { reason } : {}),
@@ -92,9 +94,10 @@ export function planUpdate(item: any, itemType: string, match: MatchResult, veri
 
   if (paper.doi) {
     const old = String(readValue(item, "DOI"));
-    if (!old) propose("DOI", paper.doi);
+    const other = match.matchedBy === "title" ? typeWarning(itemType, recordType(paper)) : "";
+    if (!old) propose("DOI", paper.doi, other);
     else if (match.matchedBy === "title" && !sameDoi(old, paper.doi)) {
-      propose("DOI", paper.doi, "", lookup === "contradiction" ? "" : "nothing shows that the current DOI is wrong");
+      propose("DOI", paper.doi, other, lookup === "contradiction" ? "" : "nothing shows that the current DOI is wrong");
     }
   }
 

@@ -1,8 +1,9 @@
 /**
- * Single-item AutoUpdate — right-click on any Zotero item to update it
- * from external databases using DOI or ISBN.
+ * AutoUpdate from the item menu: right-click on Zotero items to update them
+ * from external databases using DOI or ISBN. Several items are always previewed.
  */
 
+import { consentOrSay, SourceAccess, useFor } from "./source-consent";
 import { lookupCrossRefDOI, searchCrossRef } from "./api/crossref";
 import { searchEuropePMC } from "./api/europepmc";
 import { searchPubMed } from "./api/pubmed";
@@ -13,12 +14,24 @@ import { titleSimilarity } from "./utils/deduplicator";
 import {
   authorsCompatible, certainMatch, contradicts, expandPages, factsOf, isNotFoundError, mergeAuthorCreators,
   coversPages, spliceAuthors, yearAgrees,
+  recordType, TYPE_BOUND, UNKNOWN_TYPE,
 } from "./utils/match";
 import { isAuthor } from "./creator-fixer";
+import { isByline } from "./utils/names";
 import type { PaperResult } from "./api/types";
+import { applyEntries, planFor, resolvePlan, showValue, type FieldValue, type ItemPlan } from "./change-journal";
+import { beginOperation, endOperation, isShutDown, OperationCancelled, type Operation } from "./lifecycle";
+import { getAutoUpdateMode } from "./preferences";
+import { openReview } from "./review-dialog";
+import { difference } from "./single-update";
 
 /** Similarity required before a title search is trusted to re-identify an item. */
 const TITLE_MATCH_MIN = 0.85;
+
+/** Only these item types say nothing about the kind of work, so only they are converted. */
+const OPEN_TYPES = new Set(["document", "webpage"]);
+/** Record types an existing item is never converted to on its own. */
+const KEPT_TYPES = new Set(["conferencePaper", "preprint", "report"]);
 
 /** Fields updated per item type */
 const JOURNAL_FIELDS: Array<{ paper: string; zotero: string }> = [
@@ -107,6 +120,8 @@ function updateFieldIfChanged(
   zoteroField: string,
   displayName: string,
   newValue: unknown,
+  /** Set when the record does not show it is the item's type: a filled value then stays. */
+  held?: string[],
 ) {
   let paperVal = (newValue ?? "").toString().trim();
   if (!paperVal) return;
@@ -117,15 +132,25 @@ function updateFieldIfChanged(
     if (safeSetField(item, zoteroField, paperVal)) changes.push(`+ ${displayName}: ${paperVal}`);
   } else if (itemVal.toLowerCase() !== paperVal.toLowerCase()
     && !(zoteroField === "pages" && coversPages(itemVal, paperVal))) {
-    if (safeSetField(item, zoteroField, paperVal)) changes.push(`± ${displayName}: "${itemVal}" → "${paperVal}"`);
+    if (held && TYPE_BOUND.has(zoteroField)) held.push(`${displayName} "${paperVal}"`);
+    else if (safeSetField(item, zoteroField, paperVal)) changes.push(`± ${displayName}: "${itemVal}" → "${paperVal}"`);
   }
 }
 
 /**
  * Update a single Zotero item from external databases.
  * Returns list of changes made (empty if nothing to update).
+ * The menu passes an unsaved copy and its own `save`, which only takes note.
  */
-export async function updateSingleItem(item: any): Promise<string[]> {
+export async function updateSingleItem(
+  item: any, save: () => Promise<unknown> = () => item.saveTx(), access = new SourceAccess(),
+): Promise<string[]> {
+  const doiLookup = access.gate("CrossRef", lookupCrossRefDOI);
+  const crossRefSearch = access.gate("CrossRef", searchCrossRef);
+  const europePmc = access.gate("EuropePMC", searchEuropePMC);
+  const pubMed = access.gate("PubMed", searchPubMed);
+  const openLibrary = access.gate("OpenLibrary", searchOpenLibrary);
+  const googleBooks = access.gate("GoogleBooks", searchGoogleBooks);
   const doi = normalizeDoi(safeGetField(item, "DOI"));
   const isbn = safeGetField(item, "ISBN").trim();
   const extra = safeGetField(item, "extra");
@@ -186,12 +211,12 @@ export async function updateSingleItem(item: any): Promise<string[]> {
       conflicts.push(`DOI incomplet/malformat în item: "${doi}"`);
     } else {
       try {
-        const resp = await lookupCrossRefDOI(doi);
+        const resp = await doiLookup(doi);
         accept(resp.results[0], "CrossRef", "doi");
       } catch (err) { failed(err); }
       if (!paper) {
         try {
-          const resp = await searchEuropePMC({ query: doi, maxResults: 3 });
+          const resp = await europePmc({ query: doi, maxResults: 3 });
           // Free-text search: only the record carrying this DOI speaks for it.
           const record = resp.results.find(r => sameDoi(r.doi, doi))
             ?? resp.results.find(r => !r.doi && titlesAgree(title, r.title));
@@ -205,12 +230,12 @@ export async function updateSingleItem(item: any): Promise<string[]> {
   // 2. PMID → PubMed → Europe PMC
   if (pmid && !paper) {
     try {
-      const resp = await searchPubMed({ query: pmid, maxResults: 3 });
+      const resp = await pubMed({ query: pmid, maxResults: 3 });
       accept(resp.results[0], "PubMed", "pmid");
     } catch (err) { failed(err); }
     if (!paper) {
       try {
-        const resp = await searchEuropePMC({ query: pmid, maxResults: 3 });
+        const resp = await europePmc({ query: pmid, maxResults: 3 });
         accept(resp.results[0], "EuropePMC", "pmid");
       } catch (err) { failed(err); }
     }
@@ -219,12 +244,12 @@ export async function updateSingleItem(item: any): Promise<string[]> {
   // 3. ISBN → Open Library → Google Books (books only)
   if (isbn && isBook && !paper) {
     try {
-      const resp = await searchOpenLibrary({ query: isbn, maxResults: 3 });
+      const resp = await openLibrary({ query: isbn, maxResults: 3 });
       accept(resp.results[0], "OpenLibrary", "isbn");
     } catch (err) { failed(err); }
     if (!paper) {
       try {
-        const resp = await searchGoogleBooks({ query: isbn, maxResults: 3 });
+        const resp = await googleBooks({ query: isbn, maxResults: 3 });
         accept(resp.results[0], "GoogleBooks", "isbn");
       } catch (err) { failed(err); }
     }
@@ -238,13 +263,13 @@ export async function updateSingleItem(item: any): Promise<string[]> {
     const usable = (results: PaperResult[]) => results.filter(r =>
       authorsCompatible(item.getCreators?.(), r.authors) && !titleConflict(title, r.title) && !(keepDoi && r.doi && !sameDoi(doi, r.doi)));
     try {
-      const resp = await searchCrossRef({ query: cleanQuery, maxResults: 5 });
+      const resp = await crossRefSearch({ query: cleanQuery, maxResults: 5 });
       const best = bestTitleMatch(title, usable(resp.results), TITLE_MATCH_MIN);
       if (best) { paper = best; source = "CrossRef (title)"; matchedBy = "title"; }
     } catch { /* */ }
     if (!paper) {
       try {
-        const resp = await searchEuropePMC({ query: cleanQuery, maxResults: 5 });
+        const resp = await europePmc({ query: cleanQuery, maxResults: 5 });
         const best = bestTitleMatch(title, usable(resp.results), TITLE_MATCH_MIN);
         if (best) { paper = best; source = "EuropePMC (title)"; matchedBy = "title"; }
       } catch { /* */ }
@@ -283,21 +308,33 @@ export async function updateSingleItem(item: any): Promise<string[]> {
     ? [`⚠ ignored mismatched identifier(s): ${conflicts.join(" | ")}`]
     : [];
 
-  const detectedItemType = (paper.itemType || "").trim();
-  if (detectedItemType && detectedItemType !== itemType && changeItemType(item, detectedItemType)) {
-    itemType = getItemTypeName(item) || detectedItemType;
-    changes.push(`± itemType: ${originalItemType} → ${itemType}`);
+  const detectedItemType = recordType(paper).trim();
+  // A record of another type than the item's is not certain data: the user decides.
+  let conflict = false;
+  if (detectedItemType && detectedItemType !== itemType) {
+    // Only the record's own item type converts; a stated type just holds filled values back.
+    if (OPEN_TYPES.has(itemType) && paper.itemType && !KEPT_TYPES.has(detectedItemType) && changeItemType(item, detectedItemType)) {
+      itemType = getItemTypeName(item) || detectedItemType;
+      changes.push(`± itemType: ${originalItemType} → ${itemType}`);
+    } else if (!OPEN_TYPES.has(itemType) || paper.itemType) {
+      conflict = true;
+      notes.push(`⚠ record type is ${detectedItemType}, item left as ${itemType}`);
+      const offered = (["journal", "publisher", "year", "volume", "issue", "pages"] as const)
+        .filter(f => paper![f]).map(f => `${f} "${paper![f]}"`);
+      if (offered.length) notes.push(`⚠ not applied from that record: ${offered.join(", ")}`);
+    }
   }
 
-  const fieldMap = getFieldMapForType(itemType);
+  const held = !conflict && detectedItemType !== itemType && originalItemType === itemType ? [] as string[] : undefined;
+  const fieldMap = conflict ? [] : getFieldMapForType(itemType);
 
   // Update journal/book fields
   for (const { paper: pField, zotero: zField } of fieldMap) {
-    updateFieldIfChanged(item, changes, zField, zField, (paper as any)[pField]);
+    updateFieldIfChanged(item, changes, zField, zField, (paper as any)[pField], held);
   }
 
   // Update year
-  if (paper.year > 0) {
+  if (paper.year > 0 && !conflict) {
     const dateStr = safeGetField(item, "date").trim();
     const itemYearMatch = dateStr.match(/(\d{4})/);
     const itemYear = itemYearMatch ? parseInt(itemYearMatch[1], 10) : 0;
@@ -305,7 +342,9 @@ export async function updateSingleItem(item: any): Promise<string[]> {
       if (safeSetField(item, "date", String(paper.year))) changes.push(`+ year: ${paper.year}`);
     } else if (itemYear > 0 && !yearAgrees(itemYear, paper)) {
       // Another year inside a full date is not certain: month and day belong to the old one.
-      if (dateStr !== String(itemYear)) {
+      if (held) {
+        held.push(`year "${paper.year}"`);
+      } else if (dateStr !== String(itemYear)) {
         notes.push(`⚠ year differs (${dateStr} vs ${paper.year}), date kept`);
       } else if (safeSetField(item, "date", String(paper.year))) {
         changes.push(`± year: ${itemYear} → ${paper.year}`);
@@ -314,8 +353,13 @@ export async function updateSingleItem(item: any): Promise<string[]> {
   }
 
   // Update journal name
-  if (itemType === "journalArticle" && paper.journal) {
-    updateFieldIfChanged(item, changes, "publicationTitle", "journal", paper.journal);
+  if (!conflict && itemType === "journalArticle" && paper.journal) {
+    updateFieldIfChanged(item, changes, "publicationTitle", "journal", paper.journal, held);
+  }
+
+  if (held?.length) {
+    const why = detectedItemType ? `record type is ${detectedItemType}` : UNKNOWN_TYPE;
+    notes.push(`⚠ not applied (${why}): ${[...new Set(held)].join(", ")}`);
   }
 
   // DOI: fill when missing, and correct when the item carried one that belongs
@@ -323,7 +367,10 @@ export async function updateSingleItem(item: any): Promise<string[]> {
   // found *by* the DOI can never disagree with it.
   const paperDoi = normalizeDoi(paper.doi);
   if (paperDoi) {
-    if (!doi) {
+    // A title alone, on a record of another type, may well be another work.
+    if (conflict && matchedBy === "title" && !sameDoi(doi, paperDoi)) {
+      notes.push(`⚠ Possible DOI (record of another type, not applied): ${paperDoi}`);
+    } else if (!doi) {
       if (safeSetField(item, "DOI", paperDoi)) changes.push(`+ DOI: ${paperDoi}`);
     } else if (matchedBy === "title" && !sameDoi(doi, paperDoi)) {
       if (safeSetField(item, "DOI", paperDoi)) {
@@ -340,7 +387,7 @@ export async function updateSingleItem(item: any): Promise<string[]> {
   // Update authors if Zotero has fewer than paper
   const creators: any[] = item.getCreators?.() || [];
   const ownAuthors = creators.filter(isAuthor);
-  const sourceAuthors: any[] = (paper.authors || []).map(a => ({
+  const sourceAuthors: any[] = (paper.authors || []).filter(isByline).map(a => ({
     firstName: a.firstName || "",
     lastName: a.lastName || "",
     creatorTypeID: Zotero.CreatorTypes?.getID ? Zotero.CreatorTypes.getID("author") : undefined,
@@ -364,7 +411,7 @@ export async function updateSingleItem(item: any): Promise<string[]> {
   }
 
   if (changes.length > 0) {
-    await item.saveTx();
+    await save();
     changes.unshift(`Updated from ${source}`);
     return [...changes, ...warnings, ...notes];
   }
@@ -375,58 +422,115 @@ export async function updateSingleItem(item: any): Promise<string[]> {
   return [`Already up to date (checked ${source})`];
 }
 
-/**
- * Handle right-click on Zotero items: update selected items from external databases.
- */
+const TOOL = "AutoUpdate Items";
+
+/** What the databases would change on an item, worked out on a copy. Nothing is saved. */
+async function proposeUpdate(item: any, access: SourceAccess): Promise<{ plan: ItemPlan | null; lines: string[] }> {
+  const draft = item.clone();
+  let changed = false;
+  const lines = await updateSingleItem(draft, async () => { changed = true; }, access);
+  const source = lines[0]?.replace("Updated from ", "") ?? "";
+  const changes = changed ? difference(item, draft, source) : [];
+  for (const c of changes) {
+    if (c.field === "ISSN" && c.old) {
+      Object.assign(c, { certain: false, reason: "a journal has different print and online ISSNs" });
+    }
+  }
+  if (changes.length === 0) return { plan: null, lines };
+  const atomic = changes.some(c => c.field === "itemType");
+  // Picked by hand, so an item of a group library may be updated too.
+  return { plan: planFor(item, changes, { anyLibrary: true, ...(atomic ? { atomic } : {}) }), lines };
+}
+
+/** The preview: nothing is written until Apply, and only what is ticked. */
+function reviewItems(items: any[], access: SourceAccess): void {
+  openReview({
+    tool: TOOL,
+    scan: async (op, onProgress) => {
+      const plans: ItemPlan[] = [];
+      let failed = 0;
+      for (let i = 0; i < items.length && !op.cancelled; i++) {
+        try {
+          const { plan } = await proposeUpdate(items[i], access);
+          if (plan) plans.push(plan);
+        } catch (e) {
+          failed++;
+          Zotero.log("[InstantCite] AutoUpdate of a selected item failed: " + e);
+        }
+        onProgress(i + 1, items.length);
+      }
+      const left = items.length - plans.length - failed;
+      const intro = [
+        left ? `${left} item(s) skipped or unchanged.` : "",
+        failed ? `${failed} item(s) could not be checked.` : "",
+      ].filter(Boolean).join(" ");
+      return { plans, ...(intro ? { intro } : {}) };
+    },
+  });
+}
+
+const fromTo = (c: { old: FieldValue; new: FieldValue }) =>
+  `${c.old.length ? `"${showValue(c.old)}"` : "(empty)"} → "${showValue(c.new)}"`;
+
+/** One paper, written without a preview but with a journal. Returns the message to show. */
+async function updateDirectly(item: any, op: Operation, access: SourceAccess): Promise<string> {
+  const title = safeGetField(item, "title").slice(0, 50) || "Untitled";
+  const { plan, lines } = await proposeUpdate(item, access);
+  if (!plan) return "1 item(s) skipped or unchanged.\n" + lines.join("\n");
+  // Without a question only what is certain is written; the rest is named.
+  const entry = resolvePlan(plan, c => c.certain);
+  const heldBack = plan.changes.filter(c => !entry || !c.certain).map(c =>
+    `${c.field} held back, ${c.certain ? "it goes together with an uncertain change" : "uncertain"}: ${fromTo(c)}`
+    + (c.reason ? ` (${c.reason})` : ""));
+  if (!entry) return "Nothing was changed: no certain change was found.\n" + heldBack.join("\n");
+  const { journal, cancelled } = await applyEntries(TOOL, [entry], op);
+  if (cancelled) throw new OperationCancelled();
+  if (entry.error) throw new Error(entry.error);
+  const refused = entry.changes.filter(c => c.status !== "applied").map(c => `${c.field} not changed: ${c.message ?? ""}`);
+  if (refused.length === entry.changes.length) return "1 item(s) skipped or unchanged.\n" + [...refused, ...heldBack].join("\n");
+  const written = entry.changes.filter(c => c.status === "applied")
+    .map(c => `${c.field}: ${fromTo({ old: c.old, new: c.applied ?? c.new })}`);
+  const notes = lines.slice(1).filter(l => !/^[+±]/.test(l));
+  return `Updated 1 item(s):\n  ${title}: ${[...written, ...notes, ...refused, ...heldBack].join("; ")}\n\n`
+    + `Original values: ${journal.path}\nTools > Instant Cite - Restore from Journal brings them back.`;
+}
+
+/** Handle right-click on Zotero items: update the selected ones from external databases. */
 export async function updateSelectedItems(): Promise<void> {
   const mainWin = Zotero.getMainWindow();
   if (!mainWin) return;
-
-  const ps = Services.prompt;
+  const say = (msg: string) => Services.prompt.alert(mainWin, "AutoUpdate Item", msg);
 
   // Get selected items from Zotero's item tree
-  const items = Zotero.getActiveZoteroPane()?.getSelectedItems?.() || [];
-  if (items.length === 0) {
-    ps.alert(mainWin, "AutoUpdate Item", "No items selected. Right-click on an item in your library first.");
+  const selected = Zotero.getActiveZoteroPane()?.getSelectedItems?.() || [];
+  if (selected.length === 0) {
+    say("No items selected. Right-click on an item in your library first.");
     return;
   }
+  const items = selected.filter((i: any) => i && !i.isNote() && !i.isAttachment());
+  if (items.length === 0) { say("No items to process."); return; }
 
-  const changes: string[] = [];
-  const unchanged: string[] = [];
+  // One question for the whole selection, before anything is contacted
+  const access = new SourceAccess();
+  const uses = items.flatMap((i: any) => useFor({
+    doi: normalizeDoi(safeGetField(i, "DOI")),
+    pmid: safeGetField(i, "extra").match(/PMID:\s*(\d+)/)?.[1],
+    isbn: safeGetField(i, "ISBN").trim(),
+    title: safeGetField(i, "title").trim(),
+  }, getItemTypeName(i) === "book"));
+  if (!consentOrSay(access, "AutoUpdate Item", uses)) return;
 
-  for (const item of items) {
-    if (!item || item.isNote() || item.isAttachment()) continue;
-    const title = (item.getField("title") as string) || "Untitled";
+  // Only one paper, and only when the user chose "silent", is written without a question.
+  if (items.length > 1 || getAutoUpdateMode() !== "silent") { reviewItems(items, access); return; }
 
-    try {
-      const result = await updateSingleItem(item);
-      if (result.length === 0 || result[0]?.startsWith("Already up to date")) {
-        unchanged.push(title.slice(0, 60));
-      } else if (result[0]?.startsWith("No DOI")) {
-        unchanged.push(`${title.slice(0, 50)} — ${result[0]}`);
-      } else if (result[0]?.startsWith("Not found")) {
-        unchanged.push(`${title.slice(0, 50)} — ${result[0]}`);
-      } else if (result[0]?.startsWith("⚠")) {
-        unchanged.push(`${title.slice(0, 50)} — ${result.join(" ")}`);
-      } else {
-        changes.push(`${title.slice(0, 50)}: ${result.slice(1).join("; ")}`);
-      }
-    } catch (e: any) {
-      unchanged.push(`${title.slice(0, 50)} — Error: ${e?.message || e}`);
-    }
+  const op = beginOperation();
+  let msg: string;
+  try {
+    msg = await updateDirectly(items[0], op, access);
+  } catch (e: any) {
+    msg = `Not updated. Error: ${e?.message ?? e}`;
+  } finally {
+    endOperation(op);
   }
-
-  let msg = "";
-  if (changes.length > 0) {
-    msg += `Updated ${changes.length} item(s):\n`;
-    msg += changes.map(c => `  ${c}`).join("\n") + "\n\n";
-  }
-  if (unchanged.length > 0) {
-    msg += `${unchanged.length} item(s) skipped or unchanged.`;
-  }
-  if (changes.length === 0 && unchanged.length === 0) {
-    msg = "No items to process.";
-  }
-
-  ps.alert(mainWin, "AutoUpdate Item", msg);
+  if (!isShutDown()) say(msg);
 }

@@ -6,7 +6,9 @@
  * always has final say.
  */
 
-import { mergeItems, scoreItemForMaster } from "./dedup-manager";
+import { readValue, showValue } from "./change-journal";
+import { mergeItems, reconcileFields, scoreItemForMaster } from "./dedup-manager";
+import { difference } from "./single-update";
 import { noticeKind, titleConflict } from "./utils/doi";
 
 interface MergeOptions {
@@ -83,7 +85,9 @@ export function openMergeDialog(doc: Document, opts: MergeOptions) {
     radio.checked = item.id === selectedMasterId;
     radio.style.marginTop = "4px";
     radio.addEventListener("change", () => {
-      if (radio.checked) selectedMasterId = item.id;
+      if (!radio.checked) return;
+      selectedMasterId = item.id;
+      showFills();
     });
     row.appendChild(radio);
 
@@ -103,6 +107,18 @@ export function openMergeDialog(doc: Document, opts: MergeOptions) {
     row.appendChild(info);
     form.appendChild(row);
   }
+
+  // --- What the merge writes on the chosen master ---
+  const fills = doc.createElement("div");
+  fills.id = "merge-fills";
+  fills.style.cssText = "margin-top:10px;font-size:13px;color:#333;white-space:pre-wrap;";
+  const showFills = () => {
+    const master = opts.items.find(it => it.id === selectedMasterId)!;
+    const lines = filledFields(master, opts.items.filter(it => it !== master));
+    fills.textContent = lines.length ? "Will be filled in on the master:\n" + lines.join("\n") : "No field of the master changes.";
+  };
+  showFills();
+  form.appendChild(fills);
 
   // --- Refresh-Word reminder ---
   const reminder = doc.createElement("div");
@@ -175,6 +191,18 @@ export function openMergeDialog(doc: Document, opts: MergeOptions) {
       intro.textContent = "Merge failed, the items were left as they were. " + ((err as any)?.message ?? err);
       cancelBtn.disabled = false;
     }
+  });
+}
+
+/** The master's fields that the merge would fill, one line each. Worked out on a copy. */
+export function filledFields(master: Zotero.Item, secondaries: Zotero.Item[]): string[] {
+  const draft = master.clone();
+  reconcileFields(draft, secondaries);
+  return difference(master, draft, "").map(c => {
+    // Extra keeps its own text; only the added lines are news.
+    const own = String(readValue(master, "extra"));
+    const text = showValue(c.new);
+    return `${c.field}: ${c.field === "extra" && own ? text.slice(own.length).trim() : text}`;
   });
 }
 

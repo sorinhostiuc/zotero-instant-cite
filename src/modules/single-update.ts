@@ -3,6 +3,7 @@
  * with the item's real values, and only the accepted ones are journaled and saved.
  */
 
+import { UNKNOWN_TYPE } from "./utils/match";
 import type { PaperResult } from "./api/types";
 import {
   applyAutoUpdates, findAndMergeUpdates, showPreviewModal, type AutoUpdateResult, type FieldDiff,
@@ -15,6 +16,7 @@ import { certainCreatorFixes } from "./creator-fixer";
 import { ensureActive, type Operation } from "./lifecycle";
 import type { AutoUpdateMode } from "./preferences";
 import { factsOf } from "./utils/match";
+import { askFrom, SourceAccess } from "./source-consent";
 import { addToZotero, findExisting } from "./zotero-bridge";
 
 export interface SingleUpdateOutcome {
@@ -28,7 +30,7 @@ export interface SingleUpdateOutcome {
 }
 
 /** Every field in which the copy differs from the item it was made from. */
-function difference(before: any, after: any, source: string): PlannedChange[] {
+export function difference(before: any, after: any, source: string): PlannedChange[] {
   const names = new Set<string>(["itemType", ...before.getUsedFields(true), ...after.getUsedFields(true), "creators"]);
   const changes: PlannedChange[] = [];
   for (const field of names) {
@@ -54,15 +56,24 @@ function draftOf(base: any, result: AutoUpdateResult, fields: Set<string>): any 
 function rowsFor(base: any, result: AutoUpdateResult): FieldDiff[] {
   const rows: FieldDiff[] = [];
   const names = result.diffs.some(d => d.field === "authors");
+  // A book's "journal" row writes its publisher: one field, one answer.
+  const targets = new Map<FieldDiff, string>();
   for (const diff of result.diffs) {
     const changes = difference(base, draftOf(base, result, new Set([diff.field])), "");
     if (changes.length === 0) continue; // nothing Zotero can store, or the item is already right
     if (changes[0].field === "extra") { rows.push(diff); continue; }
     const oldValue = showValue(changes[0].old);
     // Meant to fill a gap, but the item holds a value the search card did not show.
-    const uncertain = diff.uncertain || (diff.isNew && !!oldValue);
-    rows.push({ ...diff, oldValue, newValue: showValue(changes[0].new), isNew: !oldValue, uncertain });
+    const unsaid = !!oldValue && !!diff.unknownType;
+    const uncertain = diff.uncertain || (diff.isNew && !!oldValue) || unsaid;
+    rows.push({
+      ...diff, oldValue, newValue: showValue(changes[0].new), isNew: !oldValue, uncertain,
+      ...(unsaid && !diff.warning ? { warning: UNKNOWN_TYPE } : {}),
+    });
+    targets.set(rows[rows.length - 1], changes[0].field);
   }
+  const held = new Set(rows.filter(r => r.uncertain && r.oldValue).map(r => targets.get(r)));
+  for (const row of rows) if (targets.has(row) && held.has(targets.get(row))) row.uncertain = true;
   // One row per list: a corrected name and new authors at once would hide each other.
   if (!names && certainCreatorFixes(base).length > 0) {
     const fixed = difference(base, draftOf(base, result, new Set(["creators"])), "")[0];
@@ -86,8 +97,10 @@ export async function runSingleUpdate(
     return { ...outcome, status: "skipped", item, lines: [item.deleted ? "The item is in the Trash." : "The item is in another library."] };
   }
 
-  const result = await findAndMergeUpdates(paper, item ? factsOf(item) : undefined);
+  const access = new SourceAccess(undefined, askFrom(doc.defaultView, () => op.cancelled));
+  const result = await findAndMergeUpdates(paper, item ? factsOf(item) : undefined, access);
   ensureActive(op);
+  if (result.refused) return { ...outcome, status: "skipped", item, lines: [result.refused] };
   if (result.diffs.length === 0 && !result.legislativeMatch) return outcome;
 
   // The paper joins the library only when something was accepted.

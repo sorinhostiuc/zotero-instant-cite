@@ -66,7 +66,7 @@ describe("AutoUpdate for one item", () => {
 
   it("silent applies certain changes only, says what changed and keeps the old values", async () => {
     const item = add({ DOI: "10.1000/a", publicationTitle: "Lancet" });
-    answer(paper({ doi: "10.1000/a", journal: "The Lancet", issue: "3" }));
+    answer(paper({ doi: "10.1000/a", journal: "The Lancet", issue: "3", statedType: "journalArticle" }));
     const done = await run(paper({ doi: "10.1000/a", journal: "Lancet" }), "silent");
     expect([item.fields.publicationTitle, item.fields.issue]).toEqual(["The Lancet", "3"]);
     expect(m.preview).not.toHaveBeenCalled();
@@ -80,6 +80,14 @@ describe("AutoUpdate for one item", () => {
     await run(paper({ doi: "10.1000/a" }), "silent");
     expect(item.fields.volume).toBe("77");
     expect(m.preview.mock.calls[0][1]).toEqual([expect.objectContaining({ field: "volume", oldValue: "77", uncertain: true })]);
+  });
+
+  it("silent holds back another ISSN, as the item menu does", async () => {
+    const item = add({ DOI: "10.1000/a", ISSN: "1111-1111" });
+    answer(paper({ doi: "10.1000/a", issn: "2222-2222", issue: "3" }));
+    const done = await run(paper({ doi: "10.1000/a" }), "silent");
+    expect([item.fields.ISSN, item.fields.issue]).toEqual(["1111-1111", "3"]);
+    expect(done).toMatchObject({ applied: 1, heldBack: 1 });
   });
 
   it("silent never writes a record that is only similar, it asks", async () => {

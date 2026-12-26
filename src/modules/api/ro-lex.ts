@@ -1,5 +1,6 @@
 import { fetchJSON } from "./base-client";
-import type { PaperResult, SearchOptions, SearchResponse } from "./types";
+import type { PaperResult, Author, SearchOptions, SearchResponse } from "./types";
+import { cleanAbstract } from "../../utils/abstract-text";
 
 /**
  * RO-Lex — Romanian legislation and case law, searched through the LegisRO
@@ -66,12 +67,12 @@ function hitToPaperResult(hit: RoLexHit, idx: number): PaperResult {
   const info = docTypeInfo(hit.doc_type ?? "");
   const year = extractYear(hit.date_published, hit.title);
   const url = resolveUrl(hit.url_source);
-  const abstract = hit.snippet ? stripTags(hit.snippet) : undefined;
+  const abstract = cleanAbstract(hit.snippet) || undefined;
 
   const result: PaperResult = {
     id: `rolex:${hit.source_id || idx}`,
     title: hit.title?.trim() || "(fără titlu)",
-    authors: info.institution ? [{ name: info.institution, isCorporate: true }] : [],
+    authors: isMoldovan(hit) ? [] : issuerAuthors(info, hit.title ?? ""),
     year,
     journal: hit.official_reference?.trim() || info.label,
     abstract,
@@ -94,23 +95,25 @@ interface DocTypeInfo {
 function docTypeInfo(docType: string): DocTypeInfo {
   switch (docType.toUpperCase()) {
     case "LEGE":
-      return { label: "Lege", institution: "Parlamentul României", itemType: "statute" };
+      return { label: "Lege", institution: "", itemType: "statute" };
     case "OUG":
       return { label: "Ordonanță de urgență", institution: "Guvernul României", itemType: "statute" };
     case "OG":
       return { label: "Ordonanță", institution: "Guvernul României", itemType: "statute" };
     case "HG":
-    case "HOTARARE":
       return { label: "Hotărâre de Guvern", institution: "Guvernul României", itemType: "statute" };
+    // Also used by Parliament and other bodies: the title has to say which.
+    case "HOTARARE":
+      return { label: "Hotărâre de Guvern", institution: "", itemType: "statute" };
     case "ORDIN":
-      return { label: "Ordin", institution: "Ministru", itemType: "statute" };
+      return { label: "Ordin", institution: "", itemType: "statute" };
     case "REGULAMENT":
       return { label: "Regulament", institution: "", itemType: "statute" };
     case "NORMA":
     case "NORME":
       return { label: "Normă", institution: "", itemType: "statute" };
     case "DECRET":
-      return { label: "Decret", institution: "Președintele României", itemType: "statute" };
+      return { label: "Decret", institution: "", itemType: "statute" };
     case "ANEXA":
       return { label: "Anexă", institution: "", itemType: "statute" };
     case "DECIZIE_CCR":
@@ -128,8 +131,49 @@ function docTypeInfo(docType: string): DocTypeInfo {
         court: "Înalta Curte de Casație și Justiție",
       };
     default:
-      return { label: docType || "RO-Lex", institution: "România", itemType: "statute" };
+      return { label: docType || "RO-Lex", institution: "", itemType: "statute" };
   }
+}
+
+// The title names an order's issuer in the genitive: "Ordinul ministrului sănătății".
+const ISSUER_HEADS: Array<[RegExp, string]> = [
+  [/^ministrului(?!\p{L})/iu, "Ministrul"],
+  [/^pre[șş]edintelui(?!\p{L})/iu, "Președintele"],
+  [/^directorului(?!\p{L})/iu, "Directorul"],
+  [/^autorit[ăa][țţ]ii na[țţ]ionale(?!\p{L})/iu, "Autoritatea Națională"],
+  [/^autorit[ăa][țţ]ii(?!\p{L})/iu, "Autoritatea"],
+  [/^agen[țţ]iei na[țţ]ionale(?!\p{L})/iu, "Agenția Națională"],
+  [/^agen[țţ]iei(?!\p{L})/iu, "Agenția"],
+  [/^casei na[țţ]ionale(?!\p{L})/iu, "Casa Națională"],
+];
+
+// Where the act's subject starts. "pentru" also sits inside names (Agenția
+// Națională pentru Protecția Mediului), so only the usual subject nouns count.
+const SUBJECT = /[\s,]+(?:privind|referitor|cu privire|prin care|în vederea|pentru (?:aprobarea|modificarea|completarea|stabilirea|abrogarea|punerea|suspendarea|prorogarea|actualizarea|înfiin[țţ]area|declararea|desemnarea|numirea|organizarea|instituirea|publicarea|acceptarea|reglementarea|înlocuirea)|de (?:aprobare|modificare|completare|stabilire|abrogare))(?!\p{L}).*$/iu;
+// A second issuer after "și", a comma or a dash, any "al" or a slash: a joint order.
+const JOINT = /(?:,|\s[-–—]|\s[șş]i)\s*(?:ministrului|pre[șş]edintelui|directorului|autorit|agen[țţ]iei|casei|guvernatorului|secretarului)|\/|(?<!\p{L})al(?!\p{L})/iu;
+
+/** The portal is Romanian; an act of Moldova says so in its opening or its address. */
+function isMoldovan(hit: RoLexHit): boolean {
+  const opening = (hit.title ?? "").split(/\s(?:nr\.|din\s|privind|pentru|cu privire)/i)[0];
+  return /Moldova/i.test(opening) || /^https?:\/\/[^/]+\.md(?:[:/]|$)/i.test(hit.url_source ?? "");
+}
+
+/** Empty when neither the kind of act nor its title says who issued it. */
+function issuerAuthors(info: DocTypeInfo, title: string): Author[] {
+  let name = info.institution;
+  const text = title.replace(/\s+/g, " ").trim();
+  if (!name && /^hot[ăa]r[âa]rea? (?:a )?guvernului(?!\p{L})/iu.test(text)) name = "Guvernul României";
+  if (!name) {
+    const stated = /^ordin(?:ul)?\s+(?:al\s+)?(.+?)\s+(?:nr\.|din\s+\d)/iu.exec(text)?.[1]?.replace(SUBJECT, "");
+    // Joint orders name several issuers; guessing one of them would be wrong.
+    // "pentru" before a lowercase word may open a subject not listed above: unsure.
+    if (stated && !JOINT.test(stated) && !/(?<!\p{L})[Pp]entru \p{Ll}/u.test(stated)) {
+      const head = ISSUER_HEADS.find(([genitive]) => genitive.test(stated));
+      if (head) name = stated.replace(head[0], head[1]);
+    }
+  }
+  return name ? [{ name, isCorporate: true }] : [];
 }
 
 /**
@@ -160,9 +204,4 @@ function extractYear(datePublished?: string | null, title?: string | null): numb
 function resolveUrl(urlSource?: string | null): string | undefined {
   if (!urlSource) return undefined;
   return /^https?:\/\//.test(urlSource) ? urlSource : BASE_URL + urlSource;
-}
-
-/** Strip the <b> highlight markup the API wraps around matched terms. */
-function stripTags(html: string): string {
-  return html.replace(/<[^>]+>/g, "").replace(/\s+/g, " ").trim();
 }

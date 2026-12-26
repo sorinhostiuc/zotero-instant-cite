@@ -8,6 +8,7 @@
  * - showPreviewModal(doc, diffs, legMatch, legFields): Promise<Set<string> | null>
  */
 
+import { consentOrSay, refusalMessage, SourceAccess, type Use } from "./source-consent";
 import type { PaperResult, SearchOptions } from "./api/types";
 import { EXTERNAL_SOURCES, orchestrateSearch } from "./search-orchestrator";
 import { normalizeForSearch } from "./utils/text-normalizer";
@@ -15,7 +16,7 @@ import { titleSimilarity } from "./utils/deduplicator";
 import { isWellFormedDoi, sameDoi, titleConflict, titlesAgree } from "./utils/doi";
 import {
   certainMatch, contradicts, expandPages, factsOf, isNotFoundError, mergeAuthorCreators,
-  authorsCompatible, coversPages, samePerson, spliceAuthors, titleMatchIsSameWork, type Lookup, type WorkFacts,
+  authorsCompatible, coversPages, samePerson, spliceAuthors, titleMatchIsSameWork, type Lookup, type WorkFacts, TYPE_BOUND, typeWarning, recordType,
 } from "./utils/match";
 import {
   isLegislativeReference,
@@ -37,6 +38,7 @@ import { searchDOAJ } from "./api/doaj";
 import { searchOpenLibrary } from "./api/open-library";
 import { searchGoogleBooks } from "./api/google-books";
 import type { AutoUpdateMode } from "./preferences";
+import { isByline } from "./utils/names";
 
 // ─── Types ─────────────────────────────────────────────────────────────
 
@@ -47,6 +49,10 @@ export interface FieldDiff {
   isNew: boolean; // true if old was empty
   /** From a record not surely the same work: applied only once the user accepts it. */
   uncertain?: boolean;
+  /** Why the value is uncertain when it is not about which work the record describes. */
+  warning?: string;
+  /** The record does not say its type: it may fill the item, not replace what is there. */
+  unknownType?: boolean;
 }
 
 export interface AutoUpdateResult {
@@ -54,6 +60,8 @@ export interface AutoUpdateResult {
   legislativeMatch: LegislativeMatch | null;
   legislativeFields: LegislativeFields | null;
   mergedPaper: PaperResult;
+  /** Set when a needed source was switched off and not allowed: nothing was looked up */
+  refused?: string;
 }
 
 // ─── mergePaperFields (pure, testable) ─────────────────────────────────
@@ -76,17 +84,19 @@ export function mergePaperFields(current: PaperResult, match: PaperResult): Fiel
   }
 
   // authors — more authors wins
-  if (match.authors.length > current.authors.length) {
+  const theirs = match.authors.filter(isByline);
+  const ours = current.authors.filter(isByline);
+  if (theirs.length > ours.length) {
     diffs.push({
       field: "authors",
-      oldValue: current.authors.map(a => a.name).join("; "),
-      newValue: match.authors.map(a => a.name).join("; "),
-      isNew: current.authors.length === 0,
+      oldValue: ours.map(a => a.name).join("; "),
+      newValue: theirs.map(a => a.name).join("; "),
+      isNew: ours.length === 0,
     });
   }
 
   // year — present over absent
-  if (!current.year && match.year) {
+  if (!current.year && match.year && !match.yearOfWork) {
     diffs.push({
       field: "year",
       oldValue: "",
@@ -275,8 +285,22 @@ function isBetterAbstract(candidate: string | undefined, current: string | undef
  */
 /** `own` is the library item: a search card may already hold values of the record it is compared with. */
 export async function findAndMergeUpdates(
-  paper: PaperResult, own: WorkFacts = factsOfPaper(paper),
+  paper: PaperResult, own: WorkFacts = factsOfPaper(paper), access = new SourceAccess(),
 ): Promise<AutoUpdateResult> {
+  const uses: Use[] = [];
+  if (paper.doi) uses.push({ sources: ["CrossRef", "PubMed"], why: "look up the DOI" });
+  if (paper.pmid && !paper.doi) uses.push({ sources: ["PubMed"], why: "look up the PMID" });
+  if (paper.isbn && !paper.doi && !paper.pmid) {
+    uses.push({ sources: ["OpenLibrary", "BCUB", "CrossRef"], why: "look up the book by its ISBN (Google Books too)" });
+  }
+  if (uses.length === 0 && paper.title) uses.push({ sources: ["CrossRef", "EuropePMC", "PubMed"], why: "search by title" });
+  const lacking = access.lacking(uses).map(n => n.source);
+  if (!access.requireUses("AutoUpdate", uses)) {
+    return {
+      diffs: [], legislativeMatch: null, legislativeFields: null, mergedPaper: { ...paper },
+      refused: `Nothing was looked up: ${refusalMessage(lacking)}.`,
+    };
+  }
   const matches: PaperResult[] = [];
 
   // Search by direct identifiers first
@@ -297,7 +321,7 @@ export async function findAndMergeUpdates(
         maxResults: 20,
         // The library's row with the same identifier would absorb the online
         // record and hide that its authors or year are other ones.
-        ...(byTitle ? {} : { sources: [...EXTERNAL_SOURCES] }),
+        sources: [...(byTitle ? ["Zotero"] : []), ...EXTERNAL_SOURCES].filter(s => access.allows(s)),
       });
       for (const p of result.papers) {
         if (isLikelyMatch(paper, p)) {
@@ -314,12 +338,19 @@ export async function findAndMergeUpdates(
   const allDiffs = new Map<string, FieldDiff>();
   const mergedPaper: PaperResult = { ...paper };
   // Certain records first, so that an uncertain one only proposes what they left open.
-  const ranked = matches.map(match => ({ match, uncertain: !isCertainMatch(own, match) }))
-    .sort((a, b) => Number(a.uncertain) - Number(b.uncertain));
-  for (const { match, uncertain } of ranked) {
+  const ranked = matches.map(match => ({
+    match, uncertain: !isCertainMatch(own, match), typed: typeWarning(own.itemType ?? recordType(paper), recordType(match)),
+  })).sort((a, b) => Number(a.uncertain) - Number(b.uncertain) || Number(!!a.typed) - Number(!!b.typed)
+    || Number(!recordType(a.match)) - Number(!recordType(b.match)));
+  for (const { match, uncertain: other, typed } of ranked) {
     for (const diff of mergePaperFields(mergedPaper, match)) {
+      const byTitle = !(own.pmid && own.pmid === match.pmid) && !(own.isbn && own.isbn === match.isbn);
+      const warning = TYPE_BOUND.has(diff.field) || (diff.field === "doi" && byTitle) ? typed : "";
+      const uncertain = other || !!warning;
+      if (warning) diff.warning = warning;
+      if (TYPE_BOUND.has(diff.field) && !recordType(match)) diff.unknownType = true;
       const first = allDiffs.get(diff.field);
-      if (uncertain && first && !first.uncertain) continue;
+      if ((uncertain || diff.unknownType) && first && !first.uncertain && !first.unknownType) continue;
       if (uncertain) diff.uncertain = true;
       allDiffs.set(diff.field, first
         ? { ...diff, oldValue: first.oldValue, isNew: first.isNew }
@@ -544,7 +575,7 @@ function applyDiffToItem(
     case "authors": {
       const all: any[] = item.getCreators();
       const own = all.filter(isAuthor);
-      const source: any[] = mergedPaper.authors.map(author => {
+      const source: any[] = mergedPaper.authors.filter(isByline).map(author => {
         if (author.lastName && !author.isCorporate) {
           return { firstName: author.firstName || "", lastName: author.lastName, creatorType: "author" };
         }
@@ -655,7 +686,7 @@ export function showPreviewModal(
 
       const fieldLabel = doc.createElement("strong");
       fieldLabel.textContent = diff.field + (diff.isNew ? " (new)" : "")
-        + (diff.uncertain ? " · uncertain, the record may be another work" : "");
+        + (diff.uncertain ? " · uncertain, " + (diff.warning || "the record may be another work") : "");
       info.appendChild(fieldLabel);
 
       if (!diff.isNew && diff.oldValue) {
@@ -801,12 +832,12 @@ interface LookupState {
   searchUnanswered: boolean;
 }
 
-export async function findMatch(item: any, itemType: string) {
+export async function findMatch(item: any, itemType: string, access = new SourceAccess()) {
   const seen: LookupState = {
     contradiction: false, otherTitle: false, idUnanswered: false, searchUnanswered: false,
   };
   const facts = factsOf(item);
-  const found = await searchMatch(item, itemType, facts, seen);
+  const found = await searchMatch(item, itemType, facts, seen, access);
   const paper = found.paper;
   if (paper?.pages) paper.pages = expandPages(paper.pages);
 
@@ -829,7 +860,15 @@ async function searchMatch(
   itemType: string,
   facts: WorkFacts,
   seen: LookupState,
+  access: SourceAccess,
 ): Promise<{ paper: any | null; source: string; matchedBy: MatchedBy; conflicts: string[] }> {
+  const doiLookup = access.gate("CrossRef", lookupCrossRefDOI);
+  const crossRefSearch = access.gate("CrossRef", searchCrossRef);
+  const europePmc = access.gate("EuropePMC", searchEuropePMC);
+  const pubMed = access.gate("PubMed", searchPubMed);
+  const openLibrary = access.gate("OpenLibrary", searchOpenLibrary);
+  const googleBooks = access.gate("GoogleBooks", searchGoogleBooks);
+  const doaj = access.gate("DOAJ", searchDOAJ);
   const doi = normalizeDOI((item.getField("DOI") as string));
   const pmid = (item.getField("extra") as string)?.match(/PMID:\s*(\d+)/)?.[1] || "";
   const isbn = (item.getField("ISBN") as string)?.trim();
@@ -934,7 +973,7 @@ async function searchMatch(
   } else if (doi) {
     // 1a. CrossRef DOI lookup
     try {
-      const resp = await lookupCrossRefDOI(doi);
+      const resp = await doiLookup(doi);
       if (verify(resp.results[0], "CrossRef", true)) {
         bestPaper = resp.results[0];
         bestSource = "CrossRef";
@@ -946,7 +985,7 @@ async function searchMatch(
     // 1b. Also query Europe PMC by DOI (always, for supplementary data)
     if (hasCrossrefMatch && isIncomplete(bestPaper)) {
       try {
-        const resp = await searchEuropePMC({ query: doi, maxResults: 3 });
+        const resp = await europePmc({ query: doi, maxResults: 3 });
         const match = bestTitleMatch(title, resp.results, 0.80);
         if (match) {
           mergeInto(bestPaper, match);
@@ -954,7 +993,7 @@ async function searchMatch(
           // If Europe PMC has a PMID we didn't have, also try PubMed
           if (match.pmid) {
             try {
-              const pubMedResp = await searchPubMed({ query: match.pmid, maxResults: 3 });
+              const pubMedResp = await pubMed({ query: match.pmid, maxResults: 3 });
               if (pubMedResp.results.length > 0) {
                 mergeInto(bestPaper, pubMedResp.results[0]);
                 bestSource = "CrossRef+EuropePMC+PubMed";
@@ -969,7 +1008,7 @@ async function searchMatch(
 
     // DOI not in CrossRef — try Europe PMC as primary
     try {
-      const resp = await searchEuropePMC({ query: doi, maxResults: 3 });
+      const resp = await europePmc({ query: doi, maxResults: 3 });
       // Free-text search: only the record carrying this DOI speaks for it.
       const record = resp.results.find((r: any) => sameDoi(r.doi, doi))
         ?? resp.results.find((r: any) => !r.doi && titlesAgree(title, r.title));
@@ -983,7 +1022,7 @@ async function searchMatch(
   // ── 2. PMID lookup ─────────────────────────────────────────────
   if (pmid) {
     try {
-      const resp = await searchPubMed({ query: pmid, maxResults: 3 });
+      const resp = await pubMed({ query: pmid, maxResults: 3 });
       if (verify(resp.results[0], "PubMed")) {
         bestPaper = resp.results[0];
         bestSource = "PubMed";
@@ -991,7 +1030,7 @@ async function searchMatch(
 
         // Supplement with Europe PMC
         try {
-          const epmcResp = await searchEuropePMC({ query: pmid, maxResults: 3 });
+          const epmcResp = await europePmc({ query: pmid, maxResults: 3 });
           // A bare number is a free-text query there and can hit other papers
           const same = epmcResp.results.find(r => r.pmid === pmid);
           if (same) {
@@ -1005,7 +1044,7 @@ async function searchMatch(
     } catch (err) { failed(err); }
 
     try {
-      const resp = await searchEuropePMC({ query: pmid, maxResults: 3 });
+      const resp = await europePmc({ query: pmid, maxResults: 3 });
       if (verify(resp.results[0], "EuropePMC")) {
         return { paper: resp.results[0], source: "EuropePMC", matchedBy: "pmid", conflicts };
       }
@@ -1015,14 +1054,14 @@ async function searchMatch(
   // ── 3. ISBN lookup (books) ─────────────────────────────────────
   if (isbn && itemType === "book") {
     try {
-      const resp = await searchOpenLibrary({ query: isbn, maxResults: 3 });
+      const resp = await openLibrary({ query: isbn, maxResults: 3 });
       if (verify(resp.results[0], "OpenLibrary")) {
         return { paper: resp.results[0], source: "OpenLibrary", matchedBy: "isbn", conflicts };
       }
     } catch (err) { failed(err); }
 
     try {
-      const resp = await searchGoogleBooks({ query: isbn, maxResults: 3 });
+      const resp = await googleBooks({ query: isbn, maxResults: 3 });
       if (verify(resp.results[0], "GoogleBooks")) {
         return { paper: resp.results[0], source: "GoogleBooks", matchedBy: "isbn", conflicts };
       }
@@ -1039,14 +1078,14 @@ async function searchMatch(
 
   // 4a. CrossRef
   try {
-    const resp = await searchCrossRef({ query: cleanQuery, maxResults: 5 });
+    const resp = await crossRefSearch({ query: cleanQuery, maxResults: 5 });
     bestPaper = sameWork(resp.results, 0.85);
     if (bestPaper) { bestSource = "CrossRef"; hasCrossrefMatch = true; }
   } catch (err) { unanswered(err); }
 
   // 4b. Europe PMC (primary or supplement)
   try {
-    const resp = await searchEuropePMC({ query: cleanQuery, maxResults: 5 });
+    const resp = await europePmc({ query: cleanQuery, maxResults: 5 });
     const epmcMatch = sameWork(resp.results, 0.85);
     if (epmcMatch) {
       if (!bestPaper) {
@@ -1055,7 +1094,7 @@ async function searchMatch(
         // Try to supplement with PubMed
         if (epmcMatch.pmid) {
           try {
-            const pubResp = await searchPubMed({ query: epmcMatch.pmid, maxResults: 3 });
+            const pubResp = await pubMed({ query: epmcMatch.pmid, maxResults: 3 });
             if (pubResp.results.length > 0) {
               mergeInto(bestPaper, pubResp.results[0]);
               bestSource = "EuropePMC+PubMed";
@@ -1072,7 +1111,7 @@ async function searchMatch(
   // 4c. DOAJ (supplementary)
   if (itemType === "journalArticle") {
     try {
-      const resp = await searchDOAJ({ query: cleanQuery, maxResults: 5 });
+      const resp = await doaj({ query: cleanQuery, maxResults: 5 });
       const match = sameWork(resp.results, 0.85);
       if (match) {
         if (!bestPaper) { bestPaper = match; bestSource = "DOAJ"; }
@@ -1084,8 +1123,10 @@ async function searchMatch(
   // 4d. Books: Open Library + Google Books
   if (itemType === "book") {
     try {
-      const resp = await searchOpenLibrary({ query: cleanQuery, maxResults: 5 });
-      const match = sameWork(resp.results, 0.85);
+      const resp = await openLibrary({ query: cleanQuery, maxResults: 5 });
+      const work = sameWork(resp.results, 0.85);
+      // An item's year is its edition's: the year of the work never fills it.
+      const match = work?.yearOfWork ? { ...work, year: 0 } : work;
       if (match) {
         if (!bestPaper) { bestPaper = match; bestSource = "OpenLibrary"; }
         else { mergeInto(bestPaper, match); bestSource += "+OpenLibrary"; }
@@ -1093,7 +1134,7 @@ async function searchMatch(
     } catch (err) { unanswered(err); }
 
     try {
-      const resp = await searchGoogleBooks({ query: cleanQuery, maxResults: 5 });
+      const resp = await googleBooks({ query: cleanQuery, maxResults: 5 });
       const match = sameWork(resp.results, 0.85);
       if (match) {
         if (!bestPaper) { bestPaper = match; bestSource = "GoogleBooks"; }
@@ -1152,6 +1193,8 @@ export async function batchAutoUpdateLibrary(options?: {
   order?: number[];
   sortMode?: string;          // "modified-desc" | "modified-asc" | "title-asc"
   cancelToken?: { cancelled: boolean };
+  /** The sources this run may contact; the saved selection when left out */
+  access?: SourceAccess;
   /** Every 100 items, with the results so far of this call. */
   onCheckpoint?: (index: number, results: BatchUpdateResult[]) => Promise<void>;
   onProgress?: (current: number, total: number, title: string, source: string) => void;
@@ -1162,6 +1205,7 @@ export async function batchAutoUpdateLibrary(options?: {
   const sortMode = options?.sortMode ?? "modified-desc";
   const cancelToken = options?.cancelToken;
   const onProgress = options?.onProgress;
+  const access = options?.access ?? new SourceAccess();
 
   const libraryID = Zotero.Libraries.userLibraryID;
 
@@ -1269,7 +1313,7 @@ export async function batchAutoUpdateLibrary(options?: {
     if (onProgress) onProgress(i + 1, allItems.length, itemTitle, "");
 
     try {
-      const match = await findMatch(item, itemType);
+      const match = await findMatch(item, itemType, access);
       if (cancelled()) break;
       if (!match || !match.paper) {
         // No usable record. When identifiers resolved to a different article,
@@ -1448,6 +1492,12 @@ export async function runBatchAutoUpdateWithUI(): Promise<void> {
     if (!Services.prompt.confirm(mainWin, "AutoUpdate Library", msg)) return;
   }
   if (isShutDown()) return;
+  const access = new SourceAccess();
+  const uses: Use[] = [];
+  if (total > 0) uses.push({ sources: ["CrossRef"], why: "verify DOIs and search by title" });
+  if (books > 0) uses.push({ sources: ["OpenLibrary"], why: "look up books by ISBN (Google Books too)" });
+  if (!consentOrSay(access, "AutoUpdate Library", uses,
+    ["CrossRef", "EuropePMC", "PubMed", "OpenLibrary", "DOAJ"])) return;
 
   // Open progress window
   const win = mainWin.openDialog(
@@ -1496,7 +1546,7 @@ export async function runBatchAutoUpdateWithUI(): Promise<void> {
       const chunkStart = Date.now();
       const results = await batchAutoUpdateLibrary({
         verify: true,
-        maxItems: 500, startFrom: cursor, sortMode, order, cancelToken,
+        maxItems: 500, startFrom: cursor, sortMode, order, cancelToken, access,
         onCheckpoint: (index, soFar) => savePending({
           order, cursor: index, plans: [...plans, ...soFar.flatMap(r => r.plan ? [r.plan] : [])],
         }),

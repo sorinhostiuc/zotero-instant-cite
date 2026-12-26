@@ -268,9 +268,9 @@ export const PREF_DEFS: PrefDef[] = [
     options: [
       { value: "hybrid", label: "Hybrid (auto-fill empty, confirm changes)" },
       { value: "preview", label: "Preview all changes" },
-      { value: "silent", label: "Apply all changes automatically" },
+      { value: "silent", label: "Silent (one paper only: apply certain changes, no question)" },
     ],
-    description: "How AutoUpdate applies corrections from external databases (per-item)",
+    description: "How AutoUpdate applies corrections to a single paper. Several papers at once are always previewed first",
   },
   {
     name: "autoUpdateSortOrder",

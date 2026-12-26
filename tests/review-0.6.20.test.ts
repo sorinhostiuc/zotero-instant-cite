@@ -50,7 +50,9 @@ it("reads the nested Europe PMC journal data", async () => {
 });
 
 it("keeps the ISBN that was searched for", async () => {
-  vi.mocked(fetchJSON).mockResolvedValueOnce({ docs: [{ key: "k", title: "B", isbn: ["9999999999"] }] });
+  // An ISBN is now answered by its edition record first, then the search for author names.
+  vi.mocked(fetchJSON).mockResolvedValueOnce({ key: "/books/k", title: "B" })
+    .mockResolvedValueOnce({ docs: [{ key: "k", title: "B", isbn: ["9999999999"] }] });
   const { results } = await searchOpenLibrary({ query: "978-0-306-40615-7" });
   expect(results[0].isbn).toBe("9780306406157");
 });
