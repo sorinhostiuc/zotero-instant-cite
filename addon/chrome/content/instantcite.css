@@ -1107,12 +1107,16 @@ button {
 }
 
 /* In a low window the filters scroll, so that the results stay on the screen. */
-@media (max-height: 700px) {
+@media (max-height: 820px) {
   .search-section {
     flex: 0 1 auto;
     min-height: 104px;
     overflow-y: auto;
+    margin: 0 -4px;
+    padding: 0 4px; /* room for the focus rings, which would be cut off */
   }
+}
+@media (max-height: 700px) {
   .existing-items-container { max-height: 76px; }
 }
 
