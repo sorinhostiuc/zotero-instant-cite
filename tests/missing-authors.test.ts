@@ -83,7 +83,7 @@ async function select(win: any, papers: any[]) {
   await tick(30);
   const boxes = [...win.document.querySelectorAll("#results-container .result-card .result-checkbox")] as any[];
   expect(boxes).toHaveLength(papers.length);
-  boxes.forEach(b => b.click());
+  boxes.forEach(b => { if (!b.checked) b.click(); }); // the only result is ticked already
 }
 async function standalone(papers: any[]) {
   openSearchDialog();

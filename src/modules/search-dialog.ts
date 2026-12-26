@@ -29,6 +29,8 @@ import {
 import { ADVANCED_FIELD_IDS, clearAdvancedFields, resetCitationDialogSurface } from "./citation-dialog-reset";
 import { hasAdvancedFields, parseYearRange } from "./utils/advanced-search";
 import { sortByProvenance } from "./utils/document-priority";
+import { sameDoi } from "./utils/doi";
+import { detectQueryType } from "./utils/query-detector";
 import type { AdvancedFields, AdvancedItemType, SearchOptions, PaperResult } from "./api/types";
 
 /** Per-citation properties (locator, prefix, suffix, etc.) */
@@ -42,6 +44,9 @@ interface CitationProps {
 
 /** Cards the current filters leave on screen, for the counter */
 let shownCount = 0;
+let shownPapers: PaperResult[] = [];
+/** The library item ticked for a DOI still in the search box, which may turn out to be the start of a longer one */
+let typedPick: { query: string; id: string } | null = null;
 let currentResults: OrchestratedResult | null = null;
 let selectedPapers: Map<string, PaperResult> = new Map();
 let citationPropsMap: Map<string, CitationProps> = new Map();
@@ -476,6 +481,7 @@ function initDialogEvents(win: Window) {
     isFullSearchDone = false; // New typing resets full search state
     fullSearchSeq++;
     hideLoading(doc); // the results of a search under way will not be shown
+    dropTypedPick(doc, searchInput.value.trim());
     clearRefusal(doc);
     if (!isLocalSearchEnabled()) return; // Disabled in settings
     if (localSearchTimer) clearTimeout(localSearchTimer);
@@ -1833,6 +1839,7 @@ async function performLocalSearch(win: Window) {
       if (el) {
         el.textContent = localResult.results.length + " from My Library — press Search for online results";
       }
+      selectObviousResult(doc, query, true);
     }
   } catch (err) {
     // Silent fail for local search — user hasn't explicitly requested it
@@ -1980,6 +1987,7 @@ async function performFullSearch(win: Window) {
         el.textContent = shownCount + " found in My Library \u2014 " + timeStr;
       }
     }
+    if (!win.closed) selectObviousResult(doc, f?.identifier || query, false);
   } catch (err) {
     if (seq !== fullSearchSeq || win.closed) return;
     clearResults(doc);
@@ -2125,6 +2133,7 @@ function applyFiltersAndRender(doc: Document) {
   const docItemIds = getDocumentItemIds();
   filtered = sortByProvenance(filtered, docItemIds);
   shownCount = filtered.length;
+  shownPapers = filtered;
 
   const selectedIds = new Set(selectedPapers.keys());
   renderResults(doc, filtered, createSelectHandler(doc), onCardAction, selectedIds,
@@ -2134,6 +2143,46 @@ function applyFiltersAndRender(doc: Document) {
 function renderCurrentResults(doc: Document) {
   if (!currentResults) return;
   applyFiltersAndRender(doc);
+}
+
+const resultBox = (doc: Document, id: string) =>
+  Array.from(doc.querySelectorAll("#results-container .result-card"))
+    .find(card => (card as HTMLElement).dataset.paperId === id)
+    ?.querySelector(".result-checkbox") as HTMLInputElement | null | undefined;
+
+/**
+ * Tick the result the user can only have meant: the work with the DOI searched
+ * for, or the single result of a finished search. While typing, a DOI only.
+ */
+function selectObviousResult(doc: Document, query: string, typing: boolean) {
+  // What is being cited, added, merged or edited must not change underneath
+  if (citingIO || adding || doc.querySelector(".edit-overlay")) return;
+
+  const detected = detectQueryType(query);
+  let pick = detected.type === "DOI" ? shownPapers.find(p => sameDoi(p.doi, detected.value)) : undefined;
+  // After a DOI nobody knows, the list comes from a text search
+  if (!pick && !typing && shownPapers.length === 1 && !currentResults?.doiFallback) pick = shownPapers[0];
+  if (!typing) typedPick = null;
+  if (!pick) return;
+
+  const itemId = (pick as any)._zoteroItemId;
+  for (const paper of selectedPapers.values()) {
+    if (paper.id === pick.id || sameDoi(paper.doi, pick.doi) || (itemId && (paper as any)._zoteroItemId === itemId)) return;
+  }
+  const box = resultBox(doc, pick.id);
+  if (!box || box.checked) return;
+  box.click();
+  if (typing) typedPick = { query, id: pick.id };
+}
+
+/** The DOI went on being typed, so the item ticked for its beginning was not the one meant */
+function dropTypedPick(doc: Document, query: string) {
+  if (!typedPick || query === typedPick.query) return;
+  const { query: before, id } = typedPick;
+  typedPick = null;
+  if (!query.startsWith(before) || !selectedPapers.has(id)) return;
+  const box = resultBox(doc, id);
+  if (box?.checked) box.click();
 }
 
 function createSelectHandler(doc: Document) {

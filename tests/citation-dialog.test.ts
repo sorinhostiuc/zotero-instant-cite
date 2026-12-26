@@ -37,6 +37,8 @@ vi.mock("../src/modules/preferences", async (original) => ({
   getSearchDialogWindowSize: () => ({ width: 1050, height: 800 }),
 }));
 
+import { orchestrateSearch } from "../src/modules/search-orchestrator";
+import { searchZoteroLocal } from "../src/modules/api/zotero-local";
 import { openSearchDialog, prepareSearchDialogForPendingCitation } from "../src/modules/search-dialog";
 import * as searchDialog from "../src/modules/search-dialog";
 import { patchCitationDialog, unpatchCitationDialog } from "../src/modules/integration-patch";
@@ -93,6 +95,8 @@ async function open(items: any[], extra: any = {}) {
 const cite = async (doc: Document) => { (doc.getElementById("add-cite-btn") as any).click(); await tick(); };
 const cards = (doc: Document) => [...doc.querySelectorAll(".existing-item-card")] as HTMLElement[];
 const box = (card: Element) => card.querySelector(".result-checkbox") as HTMLInputElement;
+/** Ticks a result; the only one of a search is ticked already */
+const choose = (card: Element) => { if (!box(card).checked) box(card).click(); };
 const rows = (doc: Document) => [...doc.querySelectorAll(".citation-detail-row")] as HTMLElement[];
 function type(input: Element | null, value: string, event = "input") {
   (input as HTMLInputElement).value = value;
@@ -139,8 +143,82 @@ afterEach(async () => {
   __resetPersistentDialogWindowForTests();
 });
 
+describe("The result that was obviously meant", () => {
+  const A = { id: "crossref:a", title: "Alpha", doi: "10.1234/abc" }, B = { id: "crossref:b", title: "Beta", doi: "10.1234/abcd" };
+  const count = (doc: Document) => doc.getElementById("selection-count")!.textContent;
+  async function find(doc: Document, query: string, papers: any[], extra: any = {}) {
+    vi.mocked(orchestrateSearch).mockImplementationOnce(async () => ({ papers: papers.map(p => ({ authors: [], year: 2020, isOpenAccess: false, sources: ["CrossRef"], ...p })),
+      totalCount: papers.length, sourceCounts: {}, searchTimeMs: 1, errors: [], ...extra }) as any);
+    (doc.getElementById("search-input") as any).value = query;
+    (doc.getElementById("search-btn") as any).click();
+    await tick();
+    return [...doc.querySelectorAll("#results-container .result-card")].filter(c => box(c).checked && c.classList.contains("selected")).map(c => c.querySelector(".result-title")!.textContent);
+  }
+  async function typed(doc: Document, query: string, papers: any[]) {
+    vi.mocked(searchZoteroLocal).mockResolvedValueOnce({ results: papers.map(p => ({ authors: [], year: 2020, isOpenAccess: false, sources: ["Zotero"], ...p })), searchTimeMs: 1 } as any);
+    type(doc.getElementById("search-input"), query);
+    await tick(540);
+  }
+
+  it("is the only one found, and can be cited at once", async () => {
+    const { doc, io } = await open([]);
+    expect(await find(doc, "alpha", [A])).toEqual(["Alpha"]);
+    expect(count(doc)).toBe("1 selected");
+    await cite(doc);
+    expect(io.citation.citationItems.map((i: any) => i.id)).toEqual([500]);
+  });
+
+  it("is the one with exactly the DOI searched for, in any spelling", async () => {
+    const { doc } = await open([]);
+    expect(await find(doc, "https://doi.org/10.1234/ABC", [B, A])).toEqual(["Alpha"]);
+  });
+
+  it("is added to what was selected before", async () => {
+    const { doc } = await open([]);
+    await find(doc, "10.1234/abc", [A]);
+    expect(await find(doc, "10.1234/abcd", [B])).toEqual(["Beta"]);
+    expect(count(doc)).toBe("2 selected");
+  });
+
+  it("is not guessed among several, nor after a DOI that was not found", async () => {
+    const { doc } = await open([]);
+    expect(await find(doc, "alpha", [A, B])).toEqual([]);
+    expect(await find(doc, "10.1234/zzz", [A], { doiFallback: true })).toEqual([]);
+    expect(await find(doc, "alpha", [])).toEqual([]);
+    expect(count(doc)).toBe("0 selected");
+  });
+
+  it("is not cited twice when the citation holds it already", async () => {
+    const { doc } = await open([{ id: 1 }]);
+    expect(await find(doc, "10.1/1", [{ id: "zotero-local:1", title: "First", doi: "10.1/1", _zoteroItemId: 1 }])).toEqual([]);
+    expect(count(doc)).toBe("1 selected");
+  });
+
+  it("stays off when the user unticks it and only filters the list", async () => {
+    const { doc } = await open([]);
+    await find(doc, "alpha", [A]);
+    box(doc.querySelector("#results-container .result-card")!).click();
+    doc.getElementById("oa-filter")!.dispatchEvent(new (doc.defaultView as any).Event("change"));
+    expect(count(doc)).toBe("0 selected");
+  });
+
+  it("while typing: a DOI in the library, given up when the DOI goes on; never a single title match", async () => {
+    const { doc } = await open([]);
+    const lib = (p: any, id: number) => ({ ...p, id: "zotero-local:" + id, _zoteroItemId: id });
+    await typed(doc, "alph", [lib(A, 1)]);
+    expect(count(doc)).toBe("0 selected");
+    await typed(doc, "10.1234/abc", [lib(A, 1), lib(B, 2)]);
+    expect(count(doc)).toBe("1 selected");
+    await typed(doc, "10.1234/abcd", [lib(B, 2)]);
+    expect(count(doc)).toBe("1 selected");
+    expect(rows(doc).map(r => r.textContent)).toEqual([expect.stringContaining("Beta")]);
+    await typed(doc, "10.1234/abc", [lib(A, 1)]); // another DOI: both are wanted
+    expect(count(doc)).toBe("2 selected");
+  });
+});
+
 describe("Merge with online results", () => {
-  const pick = async (doc: Document, papers: any[]) => { for (const card of await search(doc, papers)) box(card).click(); await tick(); };
+  const pick = async (doc: Document, papers: any[]) => { for (const card of await search(doc, papers)) choose(card); await tick(); };
   const mergeButton = (doc: Document) => doc.getElementById("merge-btn") as any;
 
   it("offers them next to library items and cites the online one that is kept", async () => {
@@ -278,7 +356,7 @@ describe("INT-05: one work cited several times", () => {
     const found = await search(doc, [
       { id: "zotero-local:1", title: "First", _zoteroItemId: 1 }, { id: "pubmed:9", title: "N1", _newId: 9 }, { id: "crossref:9", title: "N2", _newId: 9 },
     ]);
-    found.forEach(c => box(c).click());
+    found.forEach(choose);
     await cite(doc);
     expect(io.citation.citationItems).toEqual([{ id: 1, locator: "5" }, { id: 9 }]);
   });
@@ -286,7 +364,7 @@ describe("INT-05: one work cited several times", () => {
   it("adds a second occurrence when the new one has its own locator", async () => {
     const { doc, io } = await open([{ id: 1, locator: "5" }]);
     const found = await search(doc, [{ id: "zotero-local:1", title: "First", _zoteroItemId: 1 }]);
-    box(found[0]).click();
+    choose(found[0]);
     type(rows(doc)[1].querySelector(".locator-input"), "8");
     await cite(doc);
     expect(io.citation.citationItems).toEqual([{ id: 1, locator: "5" }, { id: 1, locator: "8", label: "page" }]);
@@ -333,7 +411,7 @@ describe("INT-05: merging works cited several times", () => {
   it("keeps the position when the master was only just selected", async () => {
     const { doc, io } = await open([{ id: 2 }, embedded("A")]);
     box(cards(doc)[1]).click();
-    box((await search(doc, [{ id: "zotero-local:1", title: "First", _zoteroItemId: 1 }]))[0]).click();
+    choose((await search(doc, [{ id: "zotero-local:1", title: "First", _zoteroItemId: 1 }]))[0]);
     (doc.getElementById("merge-btn") as any).click();
     state.merge.onMerged(library[1]);
     box(cards(doc)[1]).click();
@@ -357,7 +435,7 @@ describe("INT-08: a selection in the open search", () => {
     win.dispatchEvent(new win.Event("load"));
     await tick();
     const found = await search(win.document, [{ id: "x", title: "One", doi: "10.1/x" }, { id: "y", title: "Two", doi: "10.1/y" }]);
-    for (const card of found.slice(0, selected)) box(card).click();
+    for (const card of found.slice(0, selected)) choose(card);
     return win;
   }
   /** Add Citation as Zotero runs it: the session opens the citation dialog itself */
@@ -537,7 +615,7 @@ describe("INT-02: a citation always ends", () => {
     let release: any;
     vi.mocked(addToZotero).mockImplementationOnce(() => new Promise(r => { release = r; }) as any);
     const first = await open([]);
-    box((await search(first.doc, [{ id: "crossref:1", title: "Slow" }]))[0]).click();
+    choose((await search(first.doc, [{ id: "crossref:1", title: "Slow" }]))[0]);
     await cite(first.doc);
     (first.doc.getElementById("cancel-btn") as any).click();
     await first.shown;
@@ -552,7 +630,7 @@ describe("INT-02: a citation always ends", () => {
 
   it("does not add the papers twice when Ctrl+Enter is repeated", async () => {
     const { win, doc, io } = await open([]);
-    box((await search(doc, [{ id: "crossref:1", title: "New" }]))[0]).click();
+    choose((await search(doc, [{ id: "crossref:1", title: "New" }]))[0]);
     key(doc.body, "Enter", true);
     key(doc.body, "Enter", true);
     await tick();
@@ -581,7 +659,7 @@ describe("INT-08: a second command", () => {
 
   it.each(["result", "existing"])("finds the dialog changed after ticking a %s card", async (which) => {
     const { doc } = await open([{ id: 1 }]);
-    const found = await search(doc, [{ id: "crossref:1", title: "New" }]);
+    const found = await search(doc, [{ id: "crossref:1", title: "New" }, { id: "crossref:2", title: "Other" }]);
     expect(commandWindow().isPristine).toBe(true);
     box(which === "result" ? found[0] : cards(doc)[0]).click();
     expect(commandWindow().isPristine).toBe(false);
