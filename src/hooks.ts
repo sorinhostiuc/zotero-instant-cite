@@ -259,12 +259,12 @@ function registerItemContextMenu(win: Window) {
       doc.getElementById("instantcite-context-separator")?.remove();
       doc.getElementById("instantcite-context-update")?.remove();
 
-      const selectedItems = Zotero.getActiveZoteroPane()?.getSelectedItems?.() || [];
-      if (selectedItems.length === 0) return;
+      // The papers only, as the command itself takes them; feed items cannot be updated
+      const papers = (Zotero.getActiveZoteroPane()?.getSelectedItems?.() || [])
+        .filter((i: any) => i && !i.isNote() && !i.isAttachment() && !i.isAnnotation?.() && !i.isFeedItem);
 
       // Check if at least one item has DOI/ISBN/PMID
-      const hasIdentifier = selectedItems.some((item: any) => {
-        if (!item || item.isNote() || item.isAttachment()) return false;
+      const hasIdentifier = papers.some((item: any) => {
         const doi = ((item.getField("DOI") as string) ?? "").trim();
         const isbn = ((item.getField("ISBN") as string) ?? "").trim();
         const pmid = ((item.getField("extra") as string)?.match(/PMID:\s*(\d+)/)?.[1] || "").trim();
@@ -280,9 +280,9 @@ function registerItemContextMenu(win: Window) {
 
       const menuitem = doc.createElementNS(XUL_NS, "menuitem") as Element;
       menuitem.id = "instantcite-context-update";
-      menuitem.setAttribute("label", selectedItems.length === 1
+      menuitem.setAttribute("label", papers.length === 1
         ? "AutoUpdate from DOI/ISBN"
-        : `AutoUpdate ${selectedItems.length} items from DOI/ISBN`);
+        : `AutoUpdate ${papers.length} items from DOI/ISBN`);
       menuitem.setAttribute("image", "chrome://instantcite/content/icons/favicon@0.5x.png");
       menuitem.setAttribute("class", "menuitem-iconic");
       menuitem.addEventListener("command", () => updateSelectedItems());
