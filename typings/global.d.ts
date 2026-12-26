@@ -1,51 +1,16 @@
+/** What zotero-types does not describe. No code here, only declarations. */
 declare namespace Zotero {
-  const initializationPromise: Promise<void>;
-  const unlockPromise: Promise<void>;
-  const uiReadyPromise: Promise<void>;
-  function log(msg: string, type?: string): void;
-  function getMainWindow(): Window | null;
   let InstantCite: any;
-
-  class Item {
-    clone(): Item;
-    constructor(itemType: string);
-    libraryID: number;
-    id: number;
-    readonly itemType: string;
-    setField(field: string, value: string): void;
-    setCreator(
-      index: number,
-      creator: { firstName: string; lastName: string; creatorType: string },
-    ): void;
-    getCreators(): any[];
-    saveTx(): Promise<void>;
-  }
-
-  namespace Libraries {
-    const userLibraryID: number;
-  }
-
-  namespace Items {
-    function get(id: number): Item;
-  }
-
-  class Search {
-    libraryID: number;
-    addCondition(condition: string, operator: string, value: string): void;
-    search(): Promise<number[]>;
-  }
-
-  namespace Integration {
-    let displayDialog: Function;
-    let currentSession: any;
-  }
-
-  namespace Attachments {
-    function importFromURL(options: {
-      libraryID: number;
-      url: string;
-      parentItemID: number;
-      contentType: string;
-    }): Promise<void>;
-  }
 }
+
+/** zotero-types marks it read-only; Zotero's own code sets it on a new search. */
+type WritableSearch = { libraryID: number };
+
+/** zotero-types makes the button constants optional; Services.prompt always has them. */
+type PromptService = Required<nsIPromptService>;
+
+/** The type of prompt parents. Without a member of its own it accepts no window at all. */
+interface mozIDOMWindowProxy { readonly document?: Document }
+
+/** zotero-types declares NodeList items as possibly null. A list from querySelectorAll has none. */
+interface NodeListOf<TNode extends Node> { [Symbol.iterator](): ArrayIterator<TNode> }

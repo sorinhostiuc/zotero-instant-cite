@@ -70,7 +70,7 @@ function buildLibrarySearch(
   options: { query: string; yearFrom?: number; yearTo?: number },
 ): any {
   const search = new Zotero.Search();
-  search.libraryID = libraryID;
+  (search as WritableSearch).libraryID = libraryID;
 
   // Keyword queries mimic the Zotero search bar; DOI/PMID queries are matched
   // against the field that actually holds them.

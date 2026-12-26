@@ -162,7 +162,7 @@ function planMissingAuthors(
 
 async function regularItemIds(): Promise<number[]> {
   const s = new Zotero.Search();
-  s.libraryID = Zotero.Libraries.userLibraryID;
+  (s as WritableSearch).libraryID = Zotero.Libraries.userLibraryID;
   s.addCondition("noChildren", "true" as any);
   return s.search();
 }
@@ -308,7 +308,7 @@ export async function scanMissingAuthors(op: Operation, onProgress?: Progress, a
 export async function runFixerWithUI(): Promise<void> {
   const mainWin = Zotero.getMainWindow();
   if (!mainWin) return;
-  const ps = Services.prompt;
+  const ps = Services.prompt as PromptService;
   const flags = ps.BUTTON_POS_0 * ps.BUTTON_TITLE_IS_STRING +
     ps.BUTTON_POS_1 * ps.BUTTON_TITLE_IS_STRING +
     ps.BUTTON_POS_2 * ps.BUTTON_TITLE_CANCEL;
@@ -326,8 +326,8 @@ export async function runFixerWithUI(): Promise<void> {
     "All Items + CrossRef",
     "All Items (heuristic only)",
     "",
-    null,
-    {},
+    null as any,
+    {} as any,
   );
   if (choice === 2) return;
   const access = new SourceAccess();

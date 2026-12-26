@@ -277,14 +277,14 @@ function keepsStandaloneSelection(): boolean {
   let discard = false;
   try {
     bringToForeground(win);
-    const ps = Services.prompt;
+    const ps = Services.prompt as PromptService;
     // Escape and the window X answer with button 1
     discard = ps.confirmEx(
       win as any,
       "InstantCite: " + count,
       "The search window holds " + count + " not yet added to the document. The citation command needs this window.",
       ps.BUTTON_POS_0 * ps.BUTTON_TITLE_IS_STRING + ps.BUTTON_POS_1 * ps.BUTTON_TITLE_IS_STRING + ps.BUTTON_POS_1_DEFAULT,
-      "Discard selection and continue", "Keep selection", null as any, null as any, {},
+      "Discard selection and continue", "Keep selection", null as any, null as any, {} as any,
     ) === 0;
   } catch (err) {
     Zotero.log("[InstantCite] Could not ask about the selection, keeping it: " + err);
@@ -1375,7 +1375,7 @@ function openEditDialog(doc: Document, zoteroItem: any, card: HTMLElement) {
   if (!knownTypes.has(currentItemType)) {
     let label = currentItemType;
     try {
-      const typeId = Zotero.ItemTypes.getID(currentItemType);
+      const typeId = Zotero.ItemTypes.getID(currentItemType) as number;
       label = Zotero.ItemTypes.getLocalizedString(typeId) || currentItemType;
     } catch { /* fallback */ }
     allTypeOptions.push({ value: currentItemType, label });
@@ -1640,7 +1640,7 @@ function openEditDialog(doc: Document, zoteroItem: any, card: HTMLElement) {
     // Surface failures to the user. ps.alert is Zotero's standard prompt.
     if (saveTxError || failedFields.length > 0) {
       try {
-        const ps = Services.prompt;
+        const ps = Services.prompt as PromptService;
         const mainWin = Zotero.getMainWindow();
         const finalType = zoteroItem.itemType as string;
 

@@ -48,7 +48,7 @@ async function httpGet(url: string, timeoutMs: number): Promise<string> {
         // The one retry of a 429 is safeSearch's, which says so.
         errorDelayMax: 0,
         noRetryOnThrottle: true,
-      });
+      } as any);
       if (resp.status >= 200 && resp.status < 300) {
         return resp.responseText;
       }

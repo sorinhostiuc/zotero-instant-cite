@@ -11,7 +11,21 @@
     "resolveJsonModule": true,
     "declaration": false,
     "allowImportingTsExtensions": true,
-    "noEmit": true
+    "noEmit": true,
+    "lib": [
+      "ES2022",
+      "DOM",
+      "DOM.Iterable"
+    ],
+    "types": [
+      "zotero-types"
+    ]
   },
-  "include": ["src/**/*.ts", "typings/**/*.d.ts"]
+  "include": [
+    "src/**/*.ts",
+    "typings/**/*.d.ts"
+  ],
+  "exclude": [
+    "typings/i10n.d.ts"
+  ]
 }

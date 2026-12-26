@@ -51,7 +51,7 @@ export async function addToZotero(paper: PaperResult, skipPDF = false, fills?: I
   }
 
   const itemType = paper.itemType || (paper.isbn ? "book" : "journalArticle");
-  const item = new Zotero.Item(itemType);
+  const item = new Zotero.Item(itemType as any);
   const libraryID = Zotero.Libraries.userLibraryID;
   item.libraryID = libraryID;
 
@@ -154,7 +154,7 @@ async function proposeAuthors(item: Zotero.Item, paper: PaperResult, fills: Item
   const own = factsOf(item);
   if (titleConflict(own.title, paper.title) || contradicts(own, paper)) return; // another work
   try {
-    const draft = item.clone() as Zotero.Item;
+    const draft = (item as any).clone() as Zotero.Item;
     await addAuthorsToItem(draft, paper, false);
     const authors = creatorsOf(draft);
     if (authors.length === 0) return;
@@ -192,7 +192,7 @@ async function addAuthorsToItem(item: Zotero.Item, paper: PaperResult, save = tr
         item.setCreator(item.getCreators().length, {
           firstName: (author.firstName || "").trim(),
           lastName: (author.lastName || "").trim(),
-          creatorType,
+          creatorType: creatorType as any,
         });
       }
       continue;
@@ -210,7 +210,7 @@ async function addAuthorsToItem(item: Zotero.Item, paper: PaperResult, save = tr
       item.setCreator(item.getCreators().length, {
         firstName,
         lastName,
-        creatorType,
+        creatorType: creatorType as any,
       });
     }
   }
@@ -446,7 +446,7 @@ export async function findExisting(paper: PaperResult): Promise<Zotero.Item | nu
   // 1. DOI
   if (paper.doi) {
     const s = new Zotero.Search();
-    s.libraryID = libraryID;
+    (s as WritableSearch).libraryID = libraryID;
     s.addCondition("DOI", "is", paper.doi);
     const ids = await s.search();
     const hit = regularItems(Zotero.Items.get(ids))[0];
@@ -456,7 +456,7 @@ export async function findExisting(paper: PaperResult): Promise<Zotero.Item | nu
   // 2. ISBN
   if (paper.isbn) {
     const s = new Zotero.Search();
-    s.libraryID = libraryID;
+    (s as WritableSearch).libraryID = libraryID;
     s.addCondition("ISBN", "is", paper.isbn);
     // A chapter carries the ISBN of its book: match books with books, chapters by title.
     const isChapter = paper.itemType === "bookSection";
@@ -469,7 +469,7 @@ export async function findExisting(paper: PaperResult): Promise<Zotero.Item | nu
   // 3. PMID (stored in Extra field)
   if (paper.pmid) {
     const s = new Zotero.Search();
-    s.libraryID = libraryID;
+    (s as WritableSearch).libraryID = libraryID;
     s.addCondition("extra", "contains", "PMID: " + paper.pmid);
     // "contains" also finds longer PMIDs that start with this one
     const exact = new RegExp("PMID:\\s*" + paper.pmid + "(?!\\d)");
@@ -480,7 +480,7 @@ export async function findExisting(paper: PaperResult): Promise<Zotero.Item | nu
   // 4. Exact title match (case-insensitive via Zotero search)
   if (paper.title && paper.title.length > 10) {
     const s = new Zotero.Search();
-    s.libraryID = libraryID;
+    (s as WritableSearch).libraryID = libraryID;
     s.addCondition("title", "is", paper.title);
     const hit = regularItems(Zotero.Items.get(await s.search())).find(item => !isDifferentWork(item, paper))
       ?? regularItems(await sameTitleItems(libraryID, paper.title)).find(item => !isDifferentWork(item, paper));

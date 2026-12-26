@@ -196,7 +196,7 @@ export function openMergeDialog(doc: Document, opts: MergeOptions) {
 
 /** The master's fields that the merge would fill, one line each. Worked out on a copy. */
 export function filledFields(master: Zotero.Item, secondaries: Zotero.Item[]): string[] {
-  const draft = master.clone();
+  const draft = (master as any).clone() as Zotero.Item;
   reconcileFields(draft, secondaries);
   return difference(master, draft, "").map(c => {
     // Extra keeps its own text; only the added lines are news.

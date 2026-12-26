@@ -1215,7 +1215,7 @@ export async function batchAutoUpdateLibrary(options?: {
 
   for (const type of ["journalArticle", "book"]) {
     const s = new Zotero.Search();
-    s.libraryID = libraryID;
+    (s as WritableSearch).libraryID = libraryID;
     s.addCondition("itemType", "is", type);
     s.addCondition("noChildren", "true" as any);
     const ids = await s.search();
@@ -1394,7 +1394,7 @@ async function quickCount(): Promise<{ articles: number; books: number; examples
 
   for (const type of ["journalArticle", "book"]) {
     const s = new Zotero.Search();
-    s.libraryID = libraryID;
+    (s as WritableSearch).libraryID = libraryID;
     s.addCondition("itemType", "is", type);
     s.addCondition("noChildren", "true" as any);
     const ids = await s.search();
@@ -1478,7 +1478,7 @@ export async function runBatchAutoUpdateWithUI(): Promise<void> {
 
   if (pending) {
     const proposals = pending.plans.length;
-    const ps = Services.prompt;
+    const ps = Services.prompt as PromptService;
     const choice = ps.confirmEx(mainWin, "AutoUpdate Library",
       `${msg}\n\nAn earlier run stopped after ${pending.cursor} items, with ${proposals} item(s) still to review.`,
       ps.BUTTON_POS_0 * ps.BUTTON_TITLE_IS_STRING + ps.BUTTON_POS_1 * ps.BUTTON_TITLE_IS_STRING
@@ -1504,7 +1504,7 @@ export async function runBatchAutoUpdateWithUI(): Promise<void> {
     "chrome://instantcite/content/autoupdate.xhtml",
     "instantcite-autoupdate",
     "chrome,centerscreen,resizable=yes,width=650,height=620",
-  );
+  )!;
 
   batchWindow = win;
   trackWindow(win);

@@ -23,7 +23,7 @@ const DIALOG_FEATURES = "chrome,centerscreen,resizable=yes,width=920,height=660"
 type MainWindowWithOpenDialog = Window & { openDialog: (...args: any[]) => Window };
 
 export function openDoiFixerDialog(mainWindow: MainWindowWithOpenDialog, access = new SourceAccess()): Window {
-  const win = mainWindow.openDialog(DIALOG_URL, DIALOG_NAME, DIALOG_FEATURES);
+  const win = mainWindow.openDialog(DIALOG_URL, DIALOG_NAME, DIALOG_FEATURES)!;
   trackWindow(win);
   win.addEventListener("load", () => { void runDialog(win, access); }, { once: true } as any);
   return win;

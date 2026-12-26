@@ -243,7 +243,7 @@ async function findItemByDoi(doi: string): Promise<any | null> {
   if (!normalized) return null;
   try {
     const s = new Zotero.Search();
-    s.libraryID = Zotero.Libraries.userLibraryID;
+    (s as WritableSearch).libraryID = Zotero.Libraries.userLibraryID;
     s.addCondition("DOI", "is", normalized);
     const ids = await s.search();
     for (const id of ids) {
@@ -279,7 +279,7 @@ interface Candidate {
 /** Every top-level item in the user library that carries a DOI. */
 async function collectCandidates(): Promise<Candidate[]> {
   const s = new Zotero.Search();
-  s.libraryID = Zotero.Libraries.userLibraryID;
+  (s as WritableSearch).libraryID = Zotero.Libraries.userLibraryID;
   s.addCondition("noChildren", "true" as any);
   const ids = await s.search();
 
