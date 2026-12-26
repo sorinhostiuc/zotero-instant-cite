@@ -223,7 +223,7 @@ function attachCitationSession(win: Window, existingItems: any[]) {
     selectedPapers = new Map();
     citationPropsMap = new Map();
     originalCitationItems = new Map();
-    activeFilter = "all";
+    selectSource(doc, "all");
     isFullSearchDone = false;
     resetCitationDialogSurface(doc, { clearResults, updateSourceTabs });
   }
@@ -263,7 +263,7 @@ function resetDialogAfterSuccessfulCitation(win: Window) {
   selectedPapers = new Map();
   citationPropsMap = new Map();
   originalCitationItems = new Map();
-  activeFilter = "all";
+  selectSource(win.document, "all");
   isFullSearchDone = false;
   resetCitationDialogSurface(win.document, { clearResults, updateSourceTabs });
   updateSelectionCount(win.document);
@@ -1822,7 +1822,7 @@ async function performLocalSearch(win: Window) {
         searchTimeMs: localResult.searchTimeMs,
         errors: [],
       };
-      activeFilter = "all";
+      selectSource(doc, "all");
       updateSourceTabs(doc, currentResults.sourceCounts, currentResults.totalCount);
       renderCurrentResults(doc);
 
@@ -1915,7 +1915,7 @@ async function performFullSearch(win: Window) {
   }
 
   const seq = ++fullSearchSeq;
-  activeFilter = "all";
+  selectSource(doc, "all");
   showLoading(doc);
 
   const options: SearchOptions = { query, maxResults: getMaxResults(), prioritizedItemIds: getDocumentItemIds() };
@@ -1952,7 +1952,7 @@ async function performFullSearch(win: Window) {
     if (seq !== fullSearchSeq) return;
     currentResults = finalResults;
     isFullSearchDone = true;
-    activeFilter = "all";
+    selectSource(doc, "all");
     // Don't clear selectedPapers — keep existing citation selections
     renderCurrentResults(doc);
 
@@ -2373,15 +2373,19 @@ async function handleAutoUpdate(paper: PaperResult, card: HTMLElement) {
 
 function filterBySource(win: Window, source: string) {
   if (!currentResults) return;
+  selectSource(win.document, source);
+  renderCurrentResults(win.document);
+}
+
+/** Which source's results are shown; its tab says so, also when a new search goes back to all. */
+function selectSource(doc: Document, source: string) {
   activeFilter = source;
-  const doc = win.document;
   doc.querySelectorAll(".tab").forEach((tab) => {
     const chosen = (tab as HTMLElement).dataset.source === source;
     tab.classList.toggle("active", chosen);
     tab.setAttribute("aria-selected", String(chosen));
     tab.setAttribute("tabindex", chosen ? "0" : "-1");
   });
-  renderCurrentResults(doc);
 }
 
 /** The papers in the chosen order. The list itself keeps the search's relevance order. */
