@@ -1,12 +1,15 @@
 /**
  * Dedup / merge manager — fuses multiple Zotero items into one.
  *
- * The user selects 2+ items in the search dialog (all sourced from local Zotero),
- * picks a master, and we:
+ * The user selects 2+ references in the search dialog, from the library or from
+ * an online source, picks the one to keep (the master), and we:
  *   1. Fill missing master fields from secondaries (no overwrites)
  *   2. Call Zotero.Items.merge — moves attachments/notes/tags to master,
  *      adds dc:replaces relations, trashes secondaries, and saves everything
  *      in one transaction, the filled fields included
+ *
+ * An online record is an item that is not saved yet. It only fills gaps, and
+ * enters the library when it is the one to keep. The master keeps its item type.
  *
  * The dc:replaces relation is what makes Word docs auto-redirect on Refresh:
  * the CSL processor follows the chain from a trashed item to the new master.
@@ -25,6 +28,21 @@ const RECONCILE_FIELDS = [
   "journalAbbreviation", "language", "callNumber", "rights",
   "court", "docketNumber", "history", "section", "code",
 ];
+
+/** They describe the container of a work or its place there, so they mean nothing on another item type. */
+const TYPE_BOUND = new Set([
+  "ISSN", "publicationTitle", "volume", "issue", "pages", "journalAbbreviation",
+  "court", "docketNumber", "history", "section", "code",
+]);
+/** Types whose pages say where the work stands in its container */
+const PARTS = new Set(["journalArticle", "magazineArticle", "newspaperArticle", "conferencePaper", "bookSection", "encyclopediaArticle", "dictionaryEntry"]);
+
+const typeName = (item: Zotero.Item) => Zotero.ItemTypes.getName(item.itemTypeID) || "";
+
+function carriesOver(field: string, from: Zotero.Item, to: Zotero.Item): boolean {
+  const a = typeName(from), b = typeName(to);
+  return a === b || !TYPE_BOUND.has(field) || (field === "pages" && PARTS.has(a) && PARTS.has(b));
+}
 
 /** Heuristic score — higher = better master candidate */
 export function scoreItemForMaster(item: Zotero.Item): number {
@@ -78,6 +96,7 @@ export function reconcileFields(master: Zotero.Item, secondaries: Zotero.Item[])
     if (masterVal) continue; // already populated, never overwrite
 
     for (const sec of secondaries) {
+      if (!carriesOver(field, sec, master)) continue;
       try {
         const secVal = String(sec.getField(field as any) || "").trim();
         if (secVal) {
@@ -137,6 +156,9 @@ export function reconcileFields(master: Zotero.Item, secondaries: Zotero.Item[])
  * - Moves child attachments/notes from secondaries under master
  * - Adds master to the union of all collections
  * - Trashes the secondaries (NOT permanently deleted)
+ *
+ * Items without an id are online records: as secondaries they only fill gaps, as
+ * master they are saved first and taken out again when the merge fails.
  */
 export async function mergeItems(master: Zotero.Item, secondaries: Zotero.Item[]): Promise<Zotero.Item> {
   if (secondaries.length === 0) return master;
@@ -151,28 +173,39 @@ export async function mergeItems(master: Zotero.Item, secondaries: Zotero.Item[]
 
   Zotero.log("[InstantCite] Merging " + secondaries.length + " items into: " + master.getField("title"));
 
-  const children = secondaries.concat(master).flatMap(it => [...it.getAttachments(), ...it.getNotes()]);
+  const saved = secondaries.filter(it => it.id);
+  const isNew = !master.id;
+  const children = saved.concat(isNew ? [] : master).flatMap(it => [...it.getAttachments(), ...it.getNotes()]);
   try {
     // 1. Fill master gaps from secondaries before merge wipes them
     reconcileFields(master, secondaries);
 
     // 2. Standard Zotero merge API — collections, tags, children, relations, trash
     const merge = (Zotero.Items as any).merge;
-    if (typeof merge === "function") {
-      await merge.call(Zotero.Items, master, secondaries);
+    if (isNew || saved.length === 0) await master.saveTx();
+    if (saved.length === 0) {
+      // Only online records: the filled fields are all there is to save
+    } else if (typeof merge === "function") {
+      await merge.call(Zotero.Items, master, saved);
     } else {
       // Fallback: manual relation + trash for older Zotero versions
       Zotero.log("[InstantCite] Zotero.Items.merge unavailable — using manual fallback");
-      await (Zotero.DB as any).executeTransaction(() => fallbackMerge(master, secondaries));
+      await (Zotero.DB as any).executeTransaction(() => fallbackMerge(master, saved));
     }
   } catch (e) {
     // The transaction was rolled back; values left in memory would go out with the next edit.
-    for (const it of [master, ...secondaries, ...children.map(id => Zotero.Items.get(id))]) {
+    const touched = isNew ? saved : [master, ...saved];
+    for (const it of [...touched, ...children.map(id => Zotero.Items.get(id))]) {
       try { await (it as any)?.reload?.(null, true); } catch (err) {
         Zotero.log("[InstantCite] Reload after a failed merge: " + err);
       }
     }
-    for (const it of [master, ...secondaries]) dropQueuedChanges(it);
+    for (const it of touched) dropQueuedChanges(it);
+    if (isNew && master.id) {
+      try { await (master as any).eraseTx(); } catch (err) {
+        Zotero.log("[InstantCite] The added item could not be taken out again: " + err);
+      }
+    }
     throw e;
   }
 

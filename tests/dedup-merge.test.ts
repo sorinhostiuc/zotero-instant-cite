@@ -68,6 +68,57 @@ describe("merge", () => {
   });
 });
 
+describe("merge of different types and online records", () => {
+  const online = (fields: Record<string, string> = {}, type = "journalArticle") => {
+    const item = add(fields, type);
+    library.pop();
+    item.id = undefined;
+    item.saveTx = vi.fn(async () => { item.id = 900; });
+    item.eraseTx = vi.fn(async () => undefined);
+    return item;
+  };
+  const merge = () => ((globalThis as any).Zotero.Items.merge = vi.fn());
+
+  it("keeps the type of the master and leaves out what belongs to the other type", async () => {
+    merge();
+    const book = add({ publisher: "P" }, "book");
+    await mergeItems(book, [add({ volume: "12", issue: "3", pages: "1-9", ISSN: "1", publicationTitle: "J", abstractNote: "A", DOI: "10.1/a" })]);
+    expect(book.itemType).toBe("book");
+    expect(book.fields).toEqual({ title: TITLE, publisher: "P", abstractNote: "A", DOI: "10.1/a" });
+  });
+
+  it("carries pages between two kinds of parts", async () => {
+    merge();
+    const paper = add({}, "conferencePaper");
+    await mergeItems(paper, [add({ pages: "1-9", volume: "12" })]);
+    expect(paper.fields.pages).toBe("1-9");
+    expect(paper.fields.volume).toBeUndefined();
+  });
+
+  it("takes only fields from an online record that is not kept", async () => {
+    const zotero = merge(), a = add(), b = add(), c = online({ volume: "12" });
+    await mergeItems(a, [b, c]);
+    expect(zotero.mock.calls[0][1]).toEqual([b]);
+    expect(a.fields.volume).toBe("12");
+    expect(c.saveTx).not.toHaveBeenCalled();
+    await mergeItems(b, [c]);
+    expect(zotero).toHaveBeenCalledTimes(1);
+    expect(b.saveTx).toHaveBeenCalledTimes(1);
+  });
+
+  it("saves a kept online record first, and takes it out again when Zotero refuses", async () => {
+    const a = add(), kept = online({ volume: "1" });
+    const zotero = (globalThis as any).Zotero.Items.merge = vi.fn(async (m: any) => { expect(m.id).toBe(900); });
+    await mergeItems(kept, [a]);
+    expect(zotero).toHaveBeenCalledTimes(1);
+    const again = online();
+    (globalThis as any).Zotero.Items.merge = vi.fn(async () => { throw new Error("locked"); });
+    await expect(mergeItems(again, [a])).rejects.toThrow("locked");
+    expect(again.eraseTx).toHaveBeenCalledTimes(1);
+    expect(a.reload).toHaveBeenCalled();
+  });
+});
+
 describe("merge warnings", () => {
   const warn = (...items: any[]) => collectWarnings(items).join("\n");
   it("warns about other libraries, notices, preprints and editions", () => {

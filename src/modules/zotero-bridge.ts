@@ -44,15 +44,35 @@ export async function addToZotero(paper: PaperResult, skipPDF = false, fills?: I
     return existing;
   }
 
+  const item = await buildItem(paper);
+  ensureActive();
+  await item.saveTx();
+
+  // Cache the newly created item's ID to prevent duplicates on future calls
+  (paper as any)._zoteroItemId = item.id;
+
+  // Download PDF in background (don't block cite flow)
+  if (!skipPDF && isAutoDownloadPDF()) {
+    tryDownloadPDFBackground(item, paper);
+  }
+
+  Zotero.log("[InstantCite] Added: " + paper.title);
+  return item;
+}
+
+/** The Zotero item a record would become. Nothing is saved. */
+export async function buildItem(paper: PaperResult, libraryID: number = Zotero.Libraries.userLibraryID): Promise<Zotero.Item> {
+  // A record read from a web page keeps every field its translator filled.
   if (paper.zoteroJSON) {
-    const item = await addTranslatedItem(paper);
-    if (!skipPDF && isAutoDownloadPDF()) tryDownloadPDFBackground(item, paper);
-    return item;
+    const json = translatorItemForSaving(paper.zoteroJSON);
+    const translated = new Zotero.Item(json.itemType);
+    translated.libraryID = libraryID;
+    translated.fromJSON(json);
+    return translated;
   }
 
   const itemType = paper.itemType || (paper.isbn ? "book" : "journalArticle");
   const item = new Zotero.Item(itemType as any);
-  const libraryID = Zotero.Libraries.userLibraryID;
   item.libraryID = libraryID;
 
   // Set fields — title and date work for all item types
@@ -120,30 +140,7 @@ export async function addToZotero(paper: PaperResult, skipPDF = false, fills?: I
   }
 
   // Authors
-  await addAuthorsToItem(item, paper);
-
-  // Cache the newly created item's ID to prevent duplicates on future calls
-  (paper as any)._zoteroItemId = item.id;
-
-  // Download PDF in background (don't block cite flow)
-  if (!skipPDF && isAutoDownloadPDF()) {
-    tryDownloadPDFBackground(item, paper);
-  }
-
-  Zotero.log("[InstantCite] Added: " + paper.title);
-  return item;
-}
-
-/** Save a record read from a web page with every field its translator filled. */
-async function addTranslatedItem(paper: PaperResult): Promise<Zotero.Item> {
-  const json = translatorItemForSaving(paper.zoteroJSON!);
-  const item = new Zotero.Item(json.itemType);
-  item.libraryID = Zotero.Libraries.userLibraryID;
-  item.fromJSON(json);
-  ensureActive();
-  await item.saveTx();
-  (paper as any)._zoteroItemId = item.id;
-  Zotero.log("[InstantCite] Added from web page: " + paper.title);
+  addAuthorsToItem(item, paper);
   return item;
 }
 
@@ -155,7 +152,7 @@ async function proposeAuthors(item: Zotero.Item, paper: PaperResult, fills: Item
   if (titleConflict(own.title, paper.title) || contradicts(own, paper)) return; // another work
   try {
     const draft = (item as any).clone() as Zotero.Item;
-    await addAuthorsToItem(draft, paper, false);
+    addAuthorsToItem(draft, paper);
     const authors = creatorsOf(draft);
     if (authors.length === 0) return;
     const sameId = sameDoi(own.doi, paper.doi) || (!!own.pmid && own.pmid === paper.pmid)
@@ -170,8 +167,8 @@ async function proposeAuthors(item: Zotero.Item, paper: PaperResult, fills: Item
   }
 }
 
-/** Add authors to a Zotero item and save */
-async function addAuthorsToItem(item: Zotero.Item, paper: PaperResult, save = true) {
+/** Add authors to a Zotero item. Does not save. */
+function addAuthorsToItem(item: Zotero.Item, paper: PaperResult) {
   ensureActive();
   const validAuthors = paper.authors.filter(a => a.name.trim() !== "");
   for (const author of validAuthors) {
@@ -214,7 +211,6 @@ async function addAuthorsToItem(item: Zotero.Item, paper: PaperResult, save = tr
       });
     }
   }
-  if (save) await item.saveTx();
 }
 
 /** The record's role, or contributor where the item type has no such creator. */

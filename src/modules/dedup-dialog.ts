@@ -12,7 +12,7 @@ import { difference } from "./single-update";
 import { noticeKind, titleConflict } from "./utils/doi";
 
 interface MergeOptions {
-  /** Items selected by user — must all be from the local Zotero library */
+  /** Items selected by user. Those without an id are online records, not saved yet. */
   items: Zotero.Item[];
   /** Called after a successful merge with the master item */
   onMerged?: (master: Zotero.Item) => void;
@@ -31,7 +31,7 @@ export function openMergeDialog(doc: Document, opts: MergeOptions) {
   // --- Header ---
   const header = doc.createElement("div");
   header.className = "edit-modal-header";
-  header.textContent = "Merge " + opts.items.length + " items";
+  header.textContent = "Merge " + opts.items.length + " references";
   modal.appendChild(header);
 
   const form = doc.createElement("div");
@@ -41,8 +41,8 @@ export function openMergeDialog(doc: Document, opts: MergeOptions) {
   const intro = doc.createElement("div");
   intro.className = "settings-description";
   intro.textContent =
-    "Choose the master item. The other " + (opts.items.length - 1) +
-    " will be moved to Trash. Empty fields on master will be filled from secondaries.";
+    "Choose the reference to keep. It keeps its item type, and its empty fields are filled from the others. "
+    + "The other library items are moved to Trash. An online result enters the library only if you keep it.";
   form.appendChild(intro);
 
   // --- Non-blocking warnings ---
@@ -64,13 +64,14 @@ export function openMergeDialog(doc: Document, opts: MergeOptions) {
   const pickerHeader = doc.createElement("div");
   pickerHeader.className = "settings-section-title";
   pickerHeader.style.cssText = "margin-top:14px;";
-  pickerHeader.textContent = "Master";
+  pickerHeader.textContent = "Keep";
   form.appendChild(pickerHeader);
 
   // Score each item, sort highest first, suggest top
   const scored = opts.items.map(it => ({ item: it, score: scoreItemForMaster(it) }));
-  scored.sort((a, b) => b.score - a.score);
-  let selectedMasterId: number = scored[0].item.id;
+  // An item of the library may already be cited in documents, so it goes before an online result
+  scored.sort((a, b) => Number(!!b.item.id) - Number(!!a.item.id) || b.score - a.score);
+  let chosen: Zotero.Item = scored[0].item;
 
   for (const { item, score } of scored) {
     const row = doc.createElement("label");
@@ -81,12 +82,12 @@ export function openMergeDialog(doc: Document, opts: MergeOptions) {
     const radio = doc.createElement("input") as HTMLInputElement;
     radio.type = "radio";
     radio.name = "merge-master";
-    radio.value = String(item.id);
-    radio.checked = item.id === selectedMasterId;
+    radio.value = String(opts.items.indexOf(item));
+    radio.checked = item === chosen;
     radio.style.marginTop = "4px";
     radio.addEventListener("change", () => {
       if (!radio.checked) return;
-      selectedMasterId = item.id;
+      chosen = item;
       showFills();
     });
     row.appendChild(radio);
@@ -113,9 +114,9 @@ export function openMergeDialog(doc: Document, opts: MergeOptions) {
   fills.id = "merge-fills";
   fills.style.cssText = "margin-top:10px;font-size:13px;color:#333;white-space:pre-wrap;";
   const showFills = () => {
-    const master = opts.items.find(it => it.id === selectedMasterId)!;
-    const lines = filledFields(master, opts.items.filter(it => it !== master));
-    fills.textContent = lines.length ? "Will be filled in on the master:\n" + lines.join("\n") : "No field of the master changes.";
+    const lines = filledFields(chosen, opts.items.filter(it => it !== chosen));
+    fills.textContent = "Item type after the merge: " + typeLabel(chosen) + "\n"
+      + (lines.length ? "Will be filled in:\n" + lines.join("\n") : "No other field changes.");
   };
   showFills();
   form.appendChild(fills);
@@ -139,7 +140,7 @@ export function openMergeDialog(doc: Document, opts: MergeOptions) {
   beforeStrong.textContent = "before emptying Trash";
   reminder.appendChild(beforeStrong);
   reminder.appendChild(doc.createTextNode(
-    ". Citations auto-redirect to the new master."
+    ". Citations auto-redirect to the reference you keep."
   ));
   form.appendChild(reminder);
 
@@ -175,12 +176,11 @@ export function openMergeDialog(doc: Document, opts: MergeOptions) {
     e.stopPropagation();
     mergeBtn.disabled = true;
     cancelBtn.disabled = true;
+    form.querySelectorAll("input").forEach(el => { (el as HTMLInputElement).disabled = true; });
     mergeBtn.textContent = "Merging…";
     try {
-      const master = opts.items.find(it => it.id === selectedMasterId);
-      if (!master) throw new Error("Master item not found");
-      const secondaries = opts.items.filter(it => it.id !== selectedMasterId);
-      await mergeItems(master, secondaries);
+      const master = chosen;
+      await mergeItems(master, opts.items.filter(it => it !== master));
       close();
       if (opts.onMerged) opts.onMerged(master);
     } catch (err) {
@@ -264,20 +264,27 @@ export function collectWarnings(items: Zotero.Item[]): string[] {
   const types = new Set<string>();
   for (const it of items) {
     try {
-      const t = Zotero.ItemTypes.getName(it.itemTypeID);
+      const t = typeLabel(it);
       if (t) types.add(t);
     } catch { /* */ }
   }
   if (types.size > 1) {
-    warnings.push("Items are of different types: " + Array.from(types).join(", ") + ".");
+    warnings.push("Items are of different types: " + Array.from(types).join(", ") + ". The merged reference has the type of the one you keep.");
   }
 
   return warnings;
 }
 
+/** The item type as Zotero names it */
+function typeLabel(item: Zotero.Item): string {
+  const types = Zotero.ItemTypes as any;
+  try { return types.getLocalizedString(item.itemTypeID) || types.getName(item.itemTypeID); } catch { return types.getName(item.itemTypeID); }
+}
+
 /** Compact one-line description for a candidate row. */
 function describeItem(item: Zotero.Item, score: number): string {
-  const parts: string[] = [];
+  const parts: string[] = [typeLabel(item)];
+  if (!item.id) parts.push("online, not in your library");
 
   // First creator
   const creators = item.getCreators();

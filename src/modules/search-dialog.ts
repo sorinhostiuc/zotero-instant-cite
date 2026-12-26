@@ -4,7 +4,7 @@ import { describeError, describeOutcome } from "./utils/outcome";
 import { orchestrateSearch, type OrchestratedResult, type SearchProgress } from "./search-orchestrator";
 import { searchZoteroLocal } from "./api/zotero-local";
 import { renderResults, clearResults, updateSourceTabs, showLoading, hideLoading } from "./result-renderer";
-import { addToZotero, downloadAndOpenPDF, openPaperOrPDF } from "./zotero-bridge";
+import { addToZotero, buildItem, findExisting, downloadAndOpenPDF, openPaperOrPDF } from "./zotero-bridge";
 import { openSettingsDialog } from "./settings-dialog";
 import {
   getDisabledSources, setDisabledSources,
@@ -496,9 +496,12 @@ function initDialogEvents(win: Window) {
     addSelectedToLibrary(doc);
   });
 
-  // Merge selected Zotero items — manual override, works only on local items
+  // Merge selected references: library items and online results
   doc.getElementById("merge-btn")?.addEventListener("click", () => {
-    handleMergeSelected(win, doc);
+    handleMergeSelected(win, doc).catch((err) => {
+      Zotero.log("[InstantCite] Merge could not be prepared: " + err);
+      showMergeNote(doc, "Merge failed");
+    });
   });
 
   // Add & Cite — in integration mode: cite in Word; in standalone: just add to library
@@ -2452,12 +2455,51 @@ async function addSelectedAndClose(win: Window) {
   else closeDialogWindow(win);
 }
 
-/** Open the merge dialog with currently selected local Zotero items. */
-function handleMergeSelected(win: Window, doc: Document) {
+/** A short answer on the Merge button itself */
+function showMergeNote(doc: Document, text: string) {
+  const btn = doc.getElementById("merge-btn");
+  if (!btn) return;
+  btn.textContent = text;
+  setTimeout(() => updateMergeButton(doc), 2500);
+}
+
+/** The merge that is being prepared, so that a repeated click does not open it twice */
+let preparingMerge: Document | null = null;
+
+/** Open the merge dialog with the selected references. */
+async function handleMergeSelected(win: Window, doc: Document) {
+  if (preparingMerge === doc || doc.getElementById("merge-fills")) return;
+  const selection = selectedPapers;
+  const online = Array.from(selection.values()).filter(p => !(p as any)._zoteroItemId && !(p as any)._documentReference);
+  // Online records as unsaved items. One that the library already holds stands for that item.
+  const drafts = new Map<PaperResult, Zotero.Item>();
+  if (online.length > 0) {
+    preparingMerge = doc;
+    try {
+      if (adding?.doc === doc) await adding.run; // The same papers may be on their way into the library
+      const local = Array.from(selection.values()).map(p => (p as any)._zoteroItemId && getLibraryItem((p as any)._zoteroItemId)).find(Boolean);
+      const libraryID = local?.libraryID ?? Zotero.Libraries.userLibraryID;
+      for (const paper of online) {
+        const existing = libraryID === Zotero.Libraries.userLibraryID ? await findExisting(paper) : null;
+        if (existing) (paper as any)._zoteroItemId = existing.id;
+        else drafts.set(paper, await buildItem(paper, libraryID));
+      }
+    } finally {
+      preparingMerge = null;
+    }
+    if (win.closed || selection !== selectedPapers) return; // Another citation took over the window
+  }
+
   const items: Zotero.Item[] = [];
   const paperKeysToRemove: string[] = [];
 
   for (const [key, paper] of selectedPapers.entries()) {
+    const draft = drafts.get(paper);
+    if (draft) {
+      items.push(draft);
+      paperKeysToRemove.push(key);
+      continue;
+    }
     const id = (paper as any)._zoteroItemId;
     if (!id) continue;
     const item = getLibraryItem(id);
@@ -2469,7 +2511,8 @@ function handleMergeSelected(win: Window, doc: Document) {
   }
 
   if (items.length < 2) {
-    Zotero.log("[InstantCite] Merge requested with <2 local items — ignoring");
+    Zotero.log("[InstantCite] Merge requested for fewer than 2 different items");
+    if (online.length > 0) showMergeNote(doc, "Already one library item");
     return;
   }
 
@@ -2477,6 +2520,12 @@ function handleMergeSelected(win: Window, doc: Document) {
     items,
     onMerged: (master) => {
       Zotero.log("[InstantCite] Merge succeeded, master id=" + master.id);
+      for (const [paper, draft] of drafts) {
+        if (draft !== master) continue;
+        (paper as any)._zoteroItemId = master.id;
+        // As for any other added paper: outside a citation its PDF is looked for
+        if (!integrationIO) addToZotero(paper).catch(err => Zotero.log("[InstantCite] After the merge: " + err));
+      }
       // Outside a citation the merged items leave the selection (secondaries are
       // trashed). While citing, all of them point to the master, and only an
       // entry that would now repeat another one goes. References the citation
@@ -2683,26 +2732,29 @@ function updateSelectionCount(doc: Document) {
     }
   }
 
-  // Merge button: visible only when 2+ selected items are local Zotero items
+  updateMergeButton(doc);
+}
+
+/** Merge button: visible when 2+ different references are selected */
+function updateMergeButton(doc: Document) {
   const mergeBtn = doc.getElementById("merge-btn") as HTMLButtonElement | null;
   if (mergeBtn) {
-    const localCount = countLocalSelected();
-    if (localCount >= 2) {
+    const count = countMergeable();
+    if (count >= 2) {
       mergeBtn.style.display = "";
-      mergeBtn.textContent = "Merge " + localCount;
+      mergeBtn.textContent = "Merge " + count;
     } else {
       mergeBtn.style.display = "none";
     }
   }
 }
 
-/** Selected library items, a work cited several times counted once; 0 when anything else is selected */
-function countLocalSelected(): number {
+/** Selected references, a work cited several times counted once; 0 when one belongs to the document only */
+function countMergeable(): number {
   const ids = new Set<string>();
-  for (const paper of selectedPapers.values()) {
-    const id = (paper as any)._zoteroItemId;
-    if (!id) return 0;
-    ids.add(String(id));
+  for (const [key, paper] of selectedPapers.entries()) {
+    if ((paper as any)._documentReference) return 0;
+    ids.add(String((paper as any)._zoteroItemId || "online:" + key));
   }
   return ids.size;
 }

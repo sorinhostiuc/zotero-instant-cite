@@ -15,6 +15,8 @@ vi.mock("../src/modules/zotero-bridge", () => ({
   addToZotero: vi.fn(async (paper: any) => { state.added.push(paper); return { id: paper._newId ?? 500 }; }),
   downloadAndOpenPDF: vi.fn(),
   openPaperOrPDF: vi.fn(),
+  findExisting: vi.fn(async (paper: any) => paper._found ?? null),
+  buildItem: vi.fn(async (paper: any) => ({ draft: paper.title })),
 }));
 vi.mock("../src/modules/auto-updater", () => ({
   findAndMergeUpdates: vi.fn(), applyAutoUpdates: vi.fn(), showPreviewModal: vi.fn(),
@@ -124,6 +126,7 @@ beforeEach(() => {
     launchURL: vi.fn(),
     getMainWindow: () => ({ openDialog: makeWindow, document: { getElementById: () => null } }),
     Items: { get: (id: any) => { if (id === "boom") throw new Error("not loaded"); return library[id] ?? false; } },
+    Libraries: { userLibraryID: 1 },
     CreatorTypes: { getID: () => 1 },
     Integration: { displayDialog: native, Interface, currentWindow: false },
   };
@@ -134,6 +137,40 @@ afterEach(async () => {
   await tick(1);
   unpatchCitationDialog();
   __resetPersistentDialogWindowForTests();
+});
+
+describe("Merge with online results", () => {
+  const pick = async (doc: Document, papers: any[]) => { for (const card of await search(doc, papers)) box(card).click(); await tick(); };
+  const mergeButton = (doc: Document) => doc.getElementById("merge-btn") as any;
+
+  it("offers them next to library items and cites the online one that is kept", async () => {
+    const { doc, io } = await open([{ id: 1, locator: "5", uris: ["u1"] }]);
+    await pick(doc, [{ id: "w1", title: "Web one" }]);
+    expect(mergeButton(doc).textContent).toBe("Merge 2");
+    mergeButton(doc).click(); await tick();
+    expect(state.added).toEqual([]);
+    const draft = state.merge.items[1];
+    expect(state.merge.items.map((i: any) => i.id ?? i.draft)).toEqual([1, "Web one"]);
+    draft.id = 600; // saved by the merge
+    state.merge.onMerged(draft);
+    await cite(doc);
+    expect(io.citation.citationItems).toEqual([{ id: 600, locator: "5" }]);
+  });
+
+  it("takes the library item that an online result already is", async () => {
+    const { doc } = await open([{ id: 1 }]);
+    await pick(doc, [{ id: "w1", title: "Web one", _found: library[2] }]);
+    mergeButton(doc).click(); await tick();
+    expect(state.merge.items).toEqual([library[1], library[2]]);
+  });
+
+  it("says so when all selected references are one library item", async () => {
+    const { doc } = await open([{ id: 1 }]);
+    await pick(doc, [{ id: "w1", title: "Web one", _found: library[1] }]);
+    mergeButton(doc).click(); await tick();
+    expect(state.merge).toBeNull();
+    expect(mergeButton(doc).textContent).toBe("Already one library item");
+  });
 });
 
 describe("INT-01: references that are not in the library", () => {
