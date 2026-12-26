@@ -91,6 +91,20 @@ describe("what is on screen is what gets saved", () => {
     expect(merged.abstract).toBe("Late abstract.");
   });
 
+  it("shows the merged record's own abstract, also after none was found", async () => {
+    for (const found of [undefined, "Text of the first source."]) {
+      doc.getElementById("results-container")!.textContent = "";
+      fetchAbstract.mockResolvedValue(found);
+      draw("a");
+      button(0, "Abstract").click();
+      await tick();
+      const merged = { ...paper("a"), abstract: "Its own." };
+      redraw(merged);
+      const panel = card(0).querySelector<HTMLElement>(".result-abstract")!;
+      expect([panel.textContent, merged.abstract, panel.classList.contains("abstract-pending")]).toEqual(["Its own.", "Its own.", false]);
+    }
+  });
+
   it("two cards with the same id keep a panel each", () => {
     draw("a", "a");
     draw("a", "a");

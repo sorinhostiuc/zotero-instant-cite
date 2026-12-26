@@ -222,8 +222,9 @@ function createResultCard(
   if (canFetchAbstract(paper)) {
     const panel = kept.panel ?? doc.createElement("div");
     currentPaper.set(panel, paper);
-    // The abstract on screen is saved with the paper
-    if (panel.dataset.loaded && !paper.abstract) paper.abstract = panel.textContent ?? undefined;
+    // The abstract on screen is the one saved with the paper
+    if (kept.panel && panel.textContent && paper.abstract) showAbstract(panel, paper.abstract);
+    else if (panel.dataset.loaded) paper.abstract = panel.textContent ?? undefined;
     if (!kept.panel) {
       panel.className = "result-abstract";
       panel.hidden = true;
@@ -263,6 +264,12 @@ async function showAdded(btn: HTMLElement, add: () => unknown) {
   btn.style.color = added === false ? "#d32f2f" : "#388e3c";
 }
 
+function showAbstract(panel: HTMLElement, text: string) {
+  panel.dataset.loaded = "1";
+  panel.classList.remove("abstract-pending");
+  panel.textContent = text;
+}
+
 async function toggleAbstract(paper: PaperResult, panel: HTMLElement, btn: HTMLElement) {
   if (!panel.hidden) {
     panel.hidden = true;
@@ -277,12 +284,9 @@ async function toggleAbstract(paper: PaperResult, panel: HTMLElement, btn: HTMLE
   const access = new SourceAccess(undefined,
     askFrom(panel.ownerDocument.defaultView, () => !panel.isConnected));
   const text = await fetchAbstract(paper, access).catch(() => undefined);
-  panel.classList.remove("abstract-pending");
-  if (text) {
-    panel.dataset.loaded = "1";
-    const now = currentPaper.get(panel);
-    if (now && !now.abstract) now.abstract = text;
-    panel.textContent = text;
+  const now = currentPaper.get(panel) ?? paper;
+  if (now.abstract || text) {
+    showAbstract(panel, now.abstract ||= text!);
   } else {
     panel.classList.add("abstract-pending");
     panel.textContent = noAbstractMessage(paper, access);
