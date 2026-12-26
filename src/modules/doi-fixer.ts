@@ -316,12 +316,15 @@ async function resolveSingleDoi(
   return { record: null, unanswered };
 }
 
+const MIN_SEARCH_TITLE = 15;
+
 /** Find the article the item's title describes, so its real DOI can be read off. */
 async function findByTitle(
   title: string, creators: any[], access: SourceAccess,
 ): Promise<{ match: PaperResult | null; unanswered: boolean }> {
   let unanswered = false;
-  if (title.length < 15) return { match: null, unanswered };
+  // Too short to search by: no search was made, so nothing was ruled out
+  if (title.length < MIN_SEARCH_TITLE) return { match: null, unanswered: true };
   const query = title.slice(0, 100).replace(/[^\p{L}\p{N}\s]/gu, " ").replace(/\s+/g, " ").trim();
 
   try {
@@ -409,7 +412,9 @@ export async function scanLibraryForDoiIssues(opts: ScanOptions = {}): Promise<D
         resolvedTitle: record?.title ?? "",
         plan: usable ? plan : null,
         certain,
-        note: !usable ? (access.allows("EuropePMC")
+        note: !usable ? (c.title.length < MIN_SEARCH_TITLE
+            ? "looks wrong, but the title is too short to search for the right one. Left untouched."
+            : access.allows("EuropePMC")
             ? "looks wrong, but the search for the right one got no answer. Left untouched, try again later."
             : "looks wrong, but the right one was not found and EuropePMC is switched off. Left untouched.")
           : certain ? undefined

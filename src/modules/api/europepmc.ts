@@ -1,3 +1,4 @@
+import { expectReply } from "../utils/reply";
 import { fetchJSON } from "./base-client";
 import { cleanAbstract } from "../../utils/abstract-text";
 import { europePmcDoiQuery, isWellFormedDoi } from "../utils/doi";
@@ -36,6 +37,7 @@ export async function searchEuropePMC(options: SearchOptions): Promise<SearchRes
 
   const url = `${BASE_URL}?${params.toString()}`;
   const data = await fetchJSON<any>(url);
+  expectReply(Array.isArray(data?.resultList?.result));
 
   const results = parseEuropePMCResults(data);
   return {
