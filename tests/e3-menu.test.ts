@@ -49,4 +49,15 @@ describe("the Tools menu", () => {
     onMainWindowUnload({ window });
     expect([...window.byId.keys()]).toEqual(["menu_ToolsPopup", "mainKeyset"]);
   });
+
+  it("listens to the menu that Zotero opens on a right click", async () => {
+    const { onMainWindowLoad, onMainWindowUnload } = await import("../src/hooks");
+    const window = fakeWindow();
+    const itemMenu = { id: "zotero-itemmenu", addEventListener: vi.fn(), removeEventListener: vi.fn() };
+    window.byId.set(itemMenu.id, itemMenu);
+    onMainWindowLoad({ window });
+    expect(itemMenu.addEventListener.mock.calls[0][0]).toBe("popupshowing");
+    onMainWindowUnload({ window });
+    expect(itemMenu.removeEventListener.mock.calls[0][0]).toBe("popupshowing");
+  });
 });
