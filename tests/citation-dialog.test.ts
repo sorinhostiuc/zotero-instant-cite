@@ -303,6 +303,71 @@ describe("An automatic choice the user did not want", () => {
     expect(chosen(doc)).toEqual([]);
   });
 
+  /** One keystroke or paste, as the browser reports it */
+  function enter(doc: Document, id: string, value: string, inputType: string) {
+    const input = doc.getElementById(id) as HTMLInputElement;
+    input.value = value;
+    input.dispatchEvent(new (doc.defaultView as any).InputEvent("input", { bubbles: true, inputType }));
+  }
+
+  it.each(["search-input", "adv-identifier"])("goes when an identifier is corrected in the middle, stays when a neighbour is pasted: %s", async (field) => {
+    const { doc } = await open([]);
+    const run = async (papers: any[]) => { vi.mocked(orchestrateSearch).mockResolvedValueOnce(answer(papers)); press(doc); await tick(); };
+    const at = (n: string, id: string) => ({ id, title: id, doi: "10.5555/" + n });
+    enter(doc, field, "10.5555/1932", "insertFromPaste"); await run([at("1932", "wrong")]);
+    expect(chosen(doc)).toEqual(["wrong"]);
+    enter(doc, field, "10.5555/132", "deleteContentBackward"); await run([at("132", "right")]);
+    expect(chosen(doc)).toEqual(["right"]);
+    enter(doc, field, "10.5555/132a", "insertText"); await run([at("132a", "longer")]);
+    expect(chosen(doc)).toEqual(["longer"]);
+    enter(doc, field, "10.5555/133", "insertFromPaste"); await run([at("133", "neighbour")]);
+    expect(chosen(doc)).toEqual(["longer", "neighbour"]);
+    enter(doc, field, "", "deleteContentBackward");
+    enter(doc, field, "10.5555/1330", "insertFromPaste"); await run([at("1330", "third")]);
+    expect(chosen(doc)).toEqual(["longer", "neighbour", "third"]);
+  });
+
+  it("goes when a PMID is corrected", async () => {
+    const { doc } = await open([]);
+    await go(doc, "31234567", [{ id: "a", title: "Wrong", pmid: "31234567" }]);
+    for (const t of ["3123456", "31234568"]) enter(doc, "search-input", t, "insertText");
+    await go(doc, "31234568", [{ id: "b", title: "Right", pmid: "31234568" }]);
+    expect(chosen(doc)).toEqual(["Right"]);
+  });
+
+  it("stays once it is what a merge left", async () => {
+    const { doc } = await open([]);
+    await go(doc, "alpha", [A]);
+    const found = await search(doc, [B, { id: "x", title: "Other" }]);
+    choose(found[0]);
+    (doc.getElementById("merge-btn") as any).click(); await tick();
+    state.merge.onMerged(library[1]); await tick();
+    expect(rows(doc)).toHaveLength(1);
+    await go(doc, "alpha other", [{ id: "y", title: "Y" }, { id: "z", title: "Z" }]);
+    expect(chosen(doc)).toEqual(["Alpha"]);
+  });
+
+  it("compares every ISBN of a book, but not the ISBN of chapters with their own DOIs", async () => {
+    const item: any = clone(embedded("X")); item.itemData.ISBN = "978-0-306-40615-7 0-306-40615-2";
+    const { doc } = await open([item]);
+    await go(doc, "0306406152", [{ id: "ol", title: "Book", isbn: "9780306406157" }]);
+    expect(rows(doc)).toHaveLength(1);
+    const chapter = (n: number) => ({ id: "c" + n, title: "Chapter " + n, doi: "10.5555/ch" + n, isbn: "9783161484100" });
+    await go(doc, "10.5555/ch1", [chapter(1)]);
+    enter(doc, "search-input", "", "deleteContentBackward");
+    await go(doc, "10.5555/ch2", [chapter(2)]);
+    expect(chosen(doc).slice(1)).toEqual(["Chapter 1", "Chapter 2"]);
+  });
+
+  it("is not made for a reference unticked in the citation during the search", async () => {
+    const { doc } = await open([{ id: 1 }]);
+    type(doc.getElementById("search-input"), "10.1/1");
+    const release = hold(); press(doc);
+    box(cards(doc)[0]).click();
+    await release([{ id: "zotero-local:1", title: "First", doi: "10.1/1", _zoteroItemId: 1 }]);
+    expect(chosen(doc)).toEqual([]);
+  });
+
   it("is not made for a book ticked under another result id", async () => {
     const { doc } = await open([]);
     const [first] = await search(doc, [{ id: "bcub:1", title: "Book", isbn: "978-3-16-148410-0" }, { id: "x", title: "Other" }]);

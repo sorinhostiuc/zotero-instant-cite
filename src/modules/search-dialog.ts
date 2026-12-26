@@ -46,10 +46,11 @@ interface CitationProps {
 let shownCount = 0;
 let shownPapers: PaperResult[] = [];
 /**
- * The last result ticked for the user and not touched since. `text` follows
- * the search box while a DOI is being edited; `words` are those of a text search.
+ * The last result ticked for the user and not touched since. A search by an
+ * identifier (`ref`) remembers its field and follows the text there while it is
+ * being edited; `words` are those of a text search.
  */
-let autoPick: { id: string; text: string; doi?: string; words?: string[] } | null = null;
+let autoPick: { id: string; field: string; text: string; ref?: string; edited: boolean; words?: string[] } | null = null;
 /** Unticked by the user while this search text stands: not ticked again for them */
 let declined: PaperResult[] = [];
 let currentResults: OrchestratedResult | null = null;
@@ -486,12 +487,12 @@ function initDialogEvents(win: Window) {
   setupAdvancedSearch(win);
 
   // Debounced local search — instant results from My Library as user types
-  searchInput?.addEventListener("input", () => {
+  searchInput?.addEventListener("input", (e) => {
     isFullSearchDone = false; // New typing resets full search state
     fullSearchSeq++;
     hideLoading(doc); // the results of a search under way will not be shown
     declined = [];
-    followTyping(doc, searchInput.value.trim());
+    followTyping(doc, "search-input", (e as InputEvent).inputType);
     clearRefusal(doc);
     if (!isLocalSearchEnabled()) return; // Disabled in settings
     if (localSearchTimer) clearTimeout(localSearchTimer);
@@ -973,7 +974,10 @@ function wireExistingCard(
   const update = () => {
     card.classList.toggle("selected", checkbox.checked);
     if (checkbox.checked) selectedPapers.set(paperKey, paper);
-    else selectedPapers.delete(paperKey);
+    else {
+      selectedPapers.delete(paperKey);
+      declined.push(paper);
+    }
     markCitationChanged();
     updateSelectionCount(doc);
   };
@@ -1894,7 +1898,11 @@ function setupAdvancedSearch(win: Window) {
       if ((e as KeyboardEvent).key === "Enter") performFullSearch(win);
     });
     el?.addEventListener("input", refreshToggle);
-    el?.addEventListener("input", () => { clearRefusal(doc); declined = []; });
+    el?.addEventListener("input", (e) => {
+      clearRefusal(doc);
+      declined = [];
+      if (id === "adv-identifier") followTyping(doc, id, (e as InputEvent).inputType);
+    });
     el?.addEventListener("change", refreshToggle);
   }
 
@@ -2158,22 +2166,32 @@ function renderCurrentResults(doc: Document) {
   applyFiltersAndRender(doc);
 }
 
+/** The ISBNs of a field that may hold several, the 10 and 13 digit forms of one alike */
+function isbnsOf(field = ""): string[] {
+  const whole = normalizeISBN(field);
+  return (whole ? [whole] : field.split(/[\s,;]+/).map(normalizeISBN))
+    .filter((n): n is string => !!n)
+    .map(n => n.length === 10 ? n.slice(0, 9) : n.startsWith("978") ? n.slice(3, 12) : n);
+}
+
 /** The same work under another result id; a doubt only means that nothing is ticked */
 function sameWork(a: PaperResult, b: PaperResult): boolean {
   const itemId = (a as any)._zoteroItemId;
-  const isbn = normalizeISBN(a.isbn ?? "");
-  return a.id === b.id || (!!itemId && itemId === (b as any)._zoteroItemId) || sameDoi(a.doi, b.doi) ||
-    (!!a.pmid && a.pmid === b.pmid) || (!!isbn && isbn === normalizeISBN(b.isbn ?? ""));
+  if (a.id === b.id || (!!itemId && itemId === (b as any)._zoteroItemId)) return true;
+  // Chapters share the ISBN of their book, not its DOI
+  if (a.doi && b.doi) return sameDoi(a.doi, b.doi);
+  const isbns = isbnsOf(b.isbn);
+  return (!!a.pmid && a.pmid === b.pmid) || isbnsOf(a.isbn).some(n => isbns.includes(n));
 }
 
-const doiOf = (text: string): string | undefined => {
-  const detected = detectQueryType(text);
-  return detected.type === "DOI" ? detected.value : undefined;
-};
+/** The DOI, PMID, ISBN or OpenAlex ID a text stands for */
+function identifierOf(text: string): { doi?: string; ref?: string } {
+  const { type, value } = detectQueryType(text);
+  if (type === "KEYWORD" || type === "URL") return {};
+  return { doi: type === "DOI" ? value : undefined, ref: type + ":" + value.toLowerCase() };
+}
 
 const wordsOf = (text: string) => text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
-
-const isEditOf = (a: string, b: string) => !!a && !!b && (a.startsWith(b) || b.startsWith(a));
 
 /**
  * Tick the result the user can only have meant: the work with exactly the DOI
@@ -2185,42 +2203,51 @@ function selectObviousResult(doc: Document, query: string, fields?: AdvancedFiel
   if (citingIO || adding || preparingMerge === doc ||
     doc.querySelector(".edit-overlay, #instantcite-autoupdate-overlay")) return;
 
+  const field = fields?.identifier ? "adv-identifier" : "search-input";
   const text = fields?.identifier || query;
-  const doi = doiOf(text);
-  const words = doi ? undefined : wordsOf([text, fields?.title, fields?.author].filter(Boolean).join(" "));
-  dropSupersededPick(doc, fields?.identifier ? "" : query, doi, words);
+  const { doi, ref } = identifierOf(text);
+  const words = ref ? undefined : wordsOf([text, fields?.title, fields?.author].filter(Boolean).join(" "));
+  dropSupersededPick(doc, field, ref, words);
 
   let pick: PaperResult | undefined;
   if (doi) pick = shownPapers.find(p => sameDoi(p.doi, doi));
   else if (!typing && currentResults?.papers.length === 1) pick = shownPapers[0];
   if (!pick || [...selectedPapers.values(), ...declined].some(p => sameWork(p, pick!))) return;
 
-  autoPick = { id: pick.id, text: fields?.identifier ? "" : query, doi, words };
+  autoPick = { id: pick.id, field, text, ref, edited: false, words };
   setTicked(doc, pick.id, pick);
 }
 
-/** A corrected DOI or a refined text search replaces what was ticked for the one before; another search adds to it. */
-function dropSupersededPick(doc: Document, query: string, doi?: string, words?: string[]) {
+/** A corrected identifier or a refined text search replaces what was ticked for the one before; another search adds to it. */
+function dropSupersededPick(doc: Document, field: string, ref?: string, words?: string[]) {
   const pick = autoPick;
   if (!pick) return;
-  const replaced = pick.doi
-    ? !!doi && !sameDoi(doi, pick.doi) && isEditOf(query, pick.text)
+  const replaced = pick.ref
+    ? pick.edited && pick.field === field && !!ref && ref !== pick.ref
     : !!words && !!pick.words &&
       (words.every(w => pick.words!.includes(w)) || pick.words.every(w => words.includes(w)));
   if (replaced) dropPick(doc);
 }
 
-/** Typing on after a DOI: the item ticked for its beginning was not the one meant */
-function followTyping(doc: Document, text: string) {
-  if (!autoPick?.doi || text === autoPick.text) return;
-  if (!isEditOf(text, autoPick.text)) {
-    autoPick.text = ""; // Another search, which adds to the selection
+/**
+ * Typing or deleting in an identifier corrects it, wherever in the text; what was
+ * ticked for it goes as soon as the text is another identifier. Emptying the
+ * field or pasting an unrelated one starts another search.
+ */
+function followTyping(doc: Document, field: string, inputType = "") {
+  const pick = autoPick;
+  const text = (doc.getElementById(field) as HTMLInputElement | null)?.value.trim() ?? "";
+  if (!pick?.ref || pick.field !== field || text === pick.text) return;
+  const shortened = pick.text.startsWith(text);
+  const typed = /^(insertText|insertCompositionText|delete)/.test(inputType);
+  if (text.length < 2 || !(typed || shortened || text.startsWith(pick.text))) {
+    pick.field = ""; // Kept, whatever is searched for next
     return;
   }
-  const longer = text.length > autoPick.text.length;
-  autoPick.text = text;
-  const doi = doiOf(text);
-  if (longer && doi && !sameDoi(doi, autoPick.doi)) dropPick(doc);
+  pick.text = text;
+  pick.edited = true;
+  const { ref } = identifierOf(text);
+  if (!shortened && ref && ref !== pick.ref) dropPick(doc);
 }
 
 /** Untick the last automatic choice, unless the user gave it a page or other details */
@@ -2649,6 +2676,7 @@ async function handleMergeSelected(win: Window, doc: Document) {
       }
     },
     onMerged: (master) => {
+      autoPick = null; // The user has decided about it
       Zotero.log("[InstantCite] Merge succeeded, master id=" + master.id);
       for (const [paper, draft] of drafts) {
         if (draft !== master) continue;
