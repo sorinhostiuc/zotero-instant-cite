@@ -53,6 +53,8 @@ let shownPapers: PaperResult[] = [];
 let autoPick: { id: string; field: string; text: string; ref?: string; edited: boolean; words?: string[] } | null = null;
 /** Unticked by the user while this search text stands: not ticked again for them */
 let declined: PaperResult[] = [];
+/** Whether the input under way replaces the whole text of its field; null when the browser did not announce it */
+let replacesAll: boolean | null = null;
 let currentResults: OrchestratedResult | null = null;
 let selectedPapers: Map<string, PaperResult> = new Map();
 let citationPropsMap: Map<string, CitationProps> = new Map();
@@ -486,13 +488,15 @@ function initDialogEvents(win: Window) {
   });
   setupAdvancedSearch(win);
 
+  searchInput?.addEventListener("beforeinput", () => noteReplacement(searchInput));
+
   // Debounced local search — instant results from My Library as user types
-  searchInput?.addEventListener("input", (e) => {
+  searchInput?.addEventListener("input", () => {
     isFullSearchDone = false; // New typing resets full search state
     fullSearchSeq++;
     hideLoading(doc); // the results of a search under way will not be shown
     declined = [];
-    followTyping(doc, "search-input", (e as InputEvent).inputType);
+    followTyping(doc, "search-input");
     clearRefusal(doc);
     if (!isLocalSearchEnabled()) return; // Disabled in settings
     if (localSearchTimer) clearTimeout(localSearchTimer);
@@ -1898,11 +1902,12 @@ function setupAdvancedSearch(win: Window) {
       if ((e as KeyboardEvent).key === "Enter") performFullSearch(win);
     });
     el?.addEventListener("input", refreshToggle);
-    el?.addEventListener("input", (e) => {
+    el?.addEventListener("input", () => {
       clearRefusal(doc);
       declined = [];
-      if (id === "adv-identifier") followTyping(doc, id, (e as InputEvent).inputType);
+      if (id === "adv-identifier") followTyping(doc, id);
     });
+    if (id === "adv-identifier") el?.addEventListener("beforeinput", () => noteReplacement(el as HTMLInputElement));
     el?.addEventListener("change", refreshToggle);
   }
 
@@ -2167,9 +2172,10 @@ function renderCurrentResults(doc: Document) {
 }
 
 /** The ISBNs of a field that may hold several, the 10 and 13 digit forms of one alike */
-function isbnsOf(field = ""): string[] {
-  const whole = normalizeISBN(field);
-  return (whole ? [whole] : field.split(/[\s,;]+/).map(normalizeISBN))
+function isbnsOf(field?: string | null): string[] {
+  const text = field ?? "";
+  const whole = normalizeISBN(text);
+  return (whole ? [whole] : text.split(/[\s,;]+/).map(normalizeISBN))
     .filter((n): n is string => !!n)
     .map(n => n.length === 10 ? n.slice(0, 9) : n.startsWith("978") ? n.slice(3, 12) : n);
 }
@@ -2203,6 +2209,9 @@ function selectObviousResult(doc: Document, query: string, fields?: AdvancedFiel
   if (citingIO || adding || preparingMerge === doc ||
     doc.querySelector(".edit-overlay, #instantcite-autoupdate-overlay")) return;
 
+  // Changed while the search ran: the results answer a question no longer asked
+  if (JSON.stringify(readAdvancedFields(doc).fields) !== JSON.stringify(fields) && !typing) return;
+
   const field = fields?.identifier ? "adv-identifier" : "search-input";
   const text = fields?.identifier || query;
   const { doi, ref } = identifierOf(text);
@@ -2229,18 +2238,24 @@ function dropSupersededPick(doc: Document, field: string, ref?: string, words?: 
   if (replaced) dropPick(doc);
 }
 
+function noteReplacement(input: HTMLInputElement) {
+  const { value, selectionStart, selectionEnd } = input;
+  replacesAll = value.slice(selectionStart ?? 0, selectionEnd ?? 0).trim() === value.trim();
+}
+
 /**
- * Typing or deleting in an identifier corrects it, wherever in the text; what was
+ * Changing a part of an identifier, by keys or by pasting, corrects it; what was
  * ticked for it goes as soon as the text is another identifier. Emptying the
- * field or pasting an unrelated one starts another search.
+ * field or replacing all of its text starts another search.
  */
-function followTyping(doc: Document, field: string, inputType = "") {
+function followTyping(doc: Document, field: string) {
+  const announced = replacesAll;
+  replacesAll = null;
   const pick = autoPick;
   const text = (doc.getElementById(field) as HTMLInputElement | null)?.value.trim() ?? "";
   if (!pick?.ref || pick.field !== field || text === pick.text) return;
   const shortened = pick.text.startsWith(text);
-  const typed = /^(insertText|insertCompositionText|delete)/.test(inputType);
-  if (text.length < 2 || !(typed || shortened || text.startsWith(pick.text))) {
+  if (!text || (announced ?? !(shortened || text.startsWith(pick.text)))) {
     pick.field = ""; // Kept, whatever is searched for next
     return;
   }

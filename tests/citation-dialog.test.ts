@@ -303,34 +303,49 @@ describe("An automatic choice the user did not want", () => {
     expect(chosen(doc)).toEqual([]);
   });
 
-  /** One keystroke or paste, as the browser reports it */
-  function enter(doc: Document, id: string, value: string, inputType: string) {
-    const input = doc.getElementById(id) as HTMLInputElement;
+  /** One change as the browser reports it: over the whole text, or in a part of it */
+  function enter(doc: Document, id: string, value: string, how: "all" | "part") {
+    const input = doc.getElementById(id) as HTMLInputElement, E = (doc.defaultView as any).InputEvent;
+    input.setSelectionRange(how === "all" ? 0 : input.value.length, input.value.length);
+    input.dispatchEvent(new E("beforeinput", { bubbles: true }));
     input.value = value;
-    input.dispatchEvent(new (doc.defaultView as any).InputEvent("input", { bubbles: true, inputType }));
+    input.dispatchEvent(new E("input", { bubbles: true }));
   }
 
   it.each(["search-input", "adv-identifier"])("goes when an identifier is corrected in the middle, stays when a neighbour is pasted: %s", async (field) => {
     const { doc } = await open([]);
     const run = async (papers: any[]) => { vi.mocked(orchestrateSearch).mockResolvedValueOnce(answer(papers)); press(doc); await tick(); };
     const at = (n: string, id: string) => ({ id, title: id, doi: "10.5555/" + n });
-    enter(doc, field, "10.5555/1932", "insertFromPaste"); await run([at("1932", "wrong")]);
+    enter(doc, field, "10.5555/1932", "all"); await run([at("1932", "wrong")]);
     expect(chosen(doc)).toEqual(["wrong"]);
-    enter(doc, field, "10.5555/132", "deleteContentBackward"); await run([at("132", "right")]);
+    enter(doc, field, "10.5555/132", "part"); await run([at("132", "right")]);
     expect(chosen(doc)).toEqual(["right"]);
-    enter(doc, field, "10.5555/132a", "insertText"); await run([at("132a", "longer")]);
+    enter(doc, field, "10.5555/132a", "part"); await run([at("132a", "longer")]);
     expect(chosen(doc)).toEqual(["longer"]);
-    enter(doc, field, "10.5555/133", "insertFromPaste"); await run([at("133", "neighbour")]);
-    expect(chosen(doc)).toEqual(["longer", "neighbour"]);
-    enter(doc, field, "", "deleteContentBackward");
-    enter(doc, field, "10.5555/1330", "insertFromPaste"); await run([at("1330", "third")]);
-    expect(chosen(doc)).toEqual(["longer", "neighbour", "third"]);
+    enter(doc, field, "10.5555/132a_1", "all"); await run([at("132a_1", "chapter")]);
+    expect(chosen(doc)).toEqual(["longer", "chapter"]);
+    enter(doc, field, "10.5555/133", "all"); await run([at("133", "neighbour")]);
+    expect(chosen(doc)).toEqual(["longer", "chapter", "neighbour"]);
+    enter(doc, field, "", "part");
+    enter(doc, field, "10.5555/1330", "all"); await run([at("1330", "third")]);
+    expect(chosen(doc)).toEqual(["longer", "chapter", "neighbour", "third"]);
+  });
+
+  it("is not made when the identifier changed while its search ran", async () => {
+    const { doc } = await open([]);
+    enter(doc, "adv-identifier", "10.1234/ab", "all");
+    const release = hold(); press(doc);
+    enter(doc, "adv-identifier", "10.1234/abc", "part");
+    await release([A]);
+    expect(chosen(doc)).toEqual([]);
+    vi.mocked(orchestrateSearch).mockResolvedValueOnce(answer([B])); press(doc); await tick();
+    expect(chosen(doc)).toEqual(["Beta"]);
   });
 
   it("goes when a PMID is corrected", async () => {
     const { doc } = await open([]);
     await go(doc, "31234567", [{ id: "a", title: "Wrong", pmid: "31234567" }]);
-    for (const t of ["3123456", "31234568"]) enter(doc, "search-input", t, "insertText");
+    for (const t of ["3123456", "31234568"]) enter(doc, "search-input", t, "part");
     await go(doc, "31234568", [{ id: "b", title: "Right", pmid: "31234568" }]);
     expect(chosen(doc)).toEqual(["Right"]);
   });
@@ -354,7 +369,7 @@ describe("An automatic choice the user did not want", () => {
     expect(rows(doc)).toHaveLength(1);
     const chapter = (n: number) => ({ id: "c" + n, title: "Chapter " + n, doi: "10.5555/ch" + n, isbn: "9783161484100" });
     await go(doc, "10.5555/ch1", [chapter(1)]);
-    enter(doc, "search-input", "", "deleteContentBackward");
+    enter(doc, "search-input", "", "part");
     await go(doc, "10.5555/ch2", [chapter(2)]);
     expect(chosen(doc).slice(1)).toEqual(["Chapter 1", "Chapter 2"]);
   });
