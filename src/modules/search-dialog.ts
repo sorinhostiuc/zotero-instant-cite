@@ -1,3 +1,4 @@
+import { setupTabKeys } from "./source-tabs";
 import { askUser } from "./source-consent";
 import { describeError, describeOutcome } from "./utils/outcome";
 import { orchestrateSearch, type OrchestratedResult, type SearchProgress } from "./search-orchestrator";
@@ -533,6 +534,7 @@ function initDialogEvents(win: Window) {
       filterBySource(win, source);
     });
   });
+  setupTabKeys(doc.querySelector(".source-tabs"));
 
   // Sort buttons (preference values already loaded above)
   doc.querySelectorAll(".sort-btn").forEach((btn) => {
@@ -2374,7 +2376,10 @@ function filterBySource(win: Window, source: string) {
   activeFilter = source;
   const doc = win.document;
   doc.querySelectorAll(".tab").forEach((tab) => {
-    tab.classList.toggle("active", (tab as HTMLElement).dataset.source === source);
+    const chosen = (tab as HTMLElement).dataset.source === source;
+    tab.classList.toggle("active", chosen);
+    tab.setAttribute("aria-selected", String(chosen));
+    tab.setAttribute("tabindex", chosen ? "0" : "-1");
   });
   renderCurrentResults(doc);
 }
