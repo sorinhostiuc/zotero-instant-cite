@@ -33,6 +33,8 @@ The inserted citation and bibliography remain editable through Zotero.
 
 ## Installation
 
+> **Using version 0.6.11?** It cannot receive updates. Install the [latest release](https://github.com/sorinhostiuc/zotero-instant-cite/releases/latest) over it by hand, or remove it. All later versions update normally.
+
 1. Download the latest `.xpi` from [Releases](https://github.com/sorinhostiuc/zotero-instant-cite/releases/latest).
 2. In Zotero, open **Tools > Plugins**.
 3. Choose **Install Plugin From File**, select the `.xpi`, and restart Zotero if asked.
