@@ -1,261 +1,207 @@
 /**
- * Creator Fixer — batch scan and fix misidentified creators in Zotero library.
+ * Creator Fixer: scan the library for misidentified or missing creators.
  *
- * Fixes:
+ * Finds:
  * 1. Corporate/institutional names parsed as personal names (e.g. court names)
  * 2. First name / last name inversions
- * 3. Case items with court name as personal author → fieldMode: 1
- * 4. (NEW) CrossRef verification: for items with DOI, checks author list against
- *    CrossRef data and fills in missing structured names (lastName/firstName)
+ * 3. Case items with court name as personal author
+ * 4. With CrossRef: names in one string, missing authors
+ *
+ * The scans only propose; the shared preview decides what is written.
  */
 
-import { isCorporateAuthor, parseAuthorName } from "./zotero-bridge";
+import { isCorporateAuthor } from "./zotero-bridge";
 import { lookupCrossRefDOI } from "./api/crossref";
 import { searchEuropePMC } from "./api/europepmc";
 import { searchOpenLibrary } from "./api/open-library";
 import { searchGoogleBooks } from "./api/google-books";
-import { titlesAgree } from "./utils/doi";
+import { sameDoi, titlesAgree } from "./utils/doi";
+import { certainMatch, factsOf, isNotFoundError, mergeAuthorCreators, samePerson, spliceAuthors } from "./utils/match";
+import {
+  creatorsOf, planFor, type CreatorEdit, type ItemPlan, type JournalCreator, type PlannedChange,
+} from "./change-journal";
+import { ensureActive, type Operation } from "./lifecycle";
+import { isbnCores } from "./update-plan";
+import { openReview, type ReviewContent } from "./review-dialog";
 import type { PaperResult } from "./api/types";
 
-export interface FixResult {
-  itemId: number;
-  title: string;
-  fixes: string[];
+type Progress = (done: number, total: number) => void;
+
+const words = (s: string) => s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+  .split(/[^\p{L}\p{N}]+/u).filter(Boolean).sort().join(" ");
+const fullName = (c: { firstName?: string; lastName?: string }) => [c.firstName, c.lastName].filter(Boolean).join(" ").trim();
+
+/** Words that name an institution, as whole words: "Betancourt" and "L'Hospital" are people. */
+function isSurelyCorporate(name: string): boolean {
+  if (name.split(/\s+/).length < 3) return false;
+  return /\b(organi[sz]ation|consortium|committee|university|institute|ministry|commission|collaboration|association|society|council|foundation|department|agency|academy)\b/i.test(name)
+    || /\bcourt\b.* of /i.test(name + " ");
+}
+
+function sourceCreators(paper: PaperResult): JournalCreator[] {
+  return (paper.authors ?? []).filter(a => (a.lastName || a.name || "").trim()).map(a => ({
+    firstName: a.isCorporate ? "" : a.firstName || "",
+    lastName: (a.isCorporate ? a.name || a.lastName : a.lastName || a.name) || "",
+    fieldMode: a.isCorporate ? 1 : 0,
+    creatorType: "author",
+  }));
 }
 
 /**
- * Scan all case-type items (or all items) and fix creator issues.
- * Returns list of items that were fixed.
+ * What looks wrong in the creator list, without changing the item. `record` is
+ * the CrossRef record of the item's own DOI, when it was asked for.
  */
-export async function fixCreatorsInLibrary(options?: {
-  caseItemsOnly?: boolean;
-  dryRun?: boolean;
-  crossrefVerify?: boolean;
-}): Promise<FixResult[]> {
-  const caseOnly = options?.caseItemsOnly ?? false;
-  const dryRun = options?.dryRun ?? false;
-  const crossrefVerify = options?.crossrefVerify ?? false;
-  const results: FixResult[] = [];
+export function planCreatorFixes(item: any, record?: PaperResult | null): PlannedChange[] {
+  const creators = creatorsOf(item);
+  const court = item.itemType === "case" ? safeGetField(item, "court") : "";
+  const known = record ? sourceCreators(record) : [];
+  const source = record ? "CrossRef" : "name check";
+  const changes: PlannedChange[] = [];
+  // The list as it would be, for finding out who is missing.
+  const effective = [...creators];
+  const propose = (index: number, creator: JournalCreator, certain: boolean, from: string, reason?: string) => {
+    effective[index] = creator;
+    changes.push({ field: "creators", old: creators, new: [], source: from, certain, reason, creatorEdits: [{ index, creator }] });
+  };
 
-  const libraryID = Zotero.Libraries.userLibraryID;
-  const s = new Zotero.Search();
-  s.libraryID = libraryID;
+  creators.forEach((c, i) => {
+    const name = fullName(c);
+    if (c.fieldMode === 1 || !name) return;
+    const corporate = (lastName: string) => ({ ...c, firstName: "", lastName, fieldMode: 1 });
 
-  if (caseOnly) {
-    s.addCondition("itemType", "is", "case");
-  } else {
-    s.addCondition("noChildren", "true" as any);
-  }
+    if (court && isCourtMatch(name, court)) {
+      const exact = words(name) === words(court);
+      propose(i, corporate(court), exact, "court of the case", exact ? undefined : "only a part of the court's name");
+      return;
+    }
+    if (known.some(k => k.fieldMode === 1 && words(k.lastName) === words(name))) {
+      propose(i, corporate(name), true, source);
+      return;
+    }
+    // The record lists this person as written here: nothing to correct.
+    if (known.some(k => k.fieldMode !== 1 && samePerson(c, k) && words(k.lastName) === words(c.lastName))) return;
 
-  const ids = await s.search();
-  Zotero.log(`[InstantCite] Creator fixer: scanning ${ids.length} items (caseOnly=${caseOnly}, crossref=${crossrefVerify})`);
-
-  let i = 0;
-  for (const id of ids) {
-    const item = Zotero.Items.get(id);
-    if (!item || item.isNote() || item.isAttachment()) continue;
-
-    // The preview works on a copy: changing the live item would leave unsaved
-    // edits behind and hide them from the run that applies the fixes.
-    const target = dryRun ? creatorsDraft(item) : item;
-    const fixes = crossrefVerify
-      ? await fixItemCreatorsWithCrossRef(target)
-      : fixItemCreators(target);
-
-    if (fixes.length > 0) {
-      if (!dryRun) {
-        await item.saveTx();
+    if (isCorporateAuthor(name)) {
+      const sure = isSurelyCorporate(name);
+      propose(i, corporate(name), sure, "name check", sure ? undefined : "may be a person's name");
+      return;
+    }
+    const swapped = { ...c, firstName: c.lastName, lastName: c.firstName };
+    if (c.firstName && c.lastName) {
+      const confirmed = known.some(k => samePerson(swapped, k) && words(k.lastName) === words(swapped.lastName));
+      if (confirmed || detectInversion(c.firstName, c.lastName)) {
+        propose(i, swapped, confirmed, confirmed ? source : "name check",
+          confirmed ? undefined : "short surnames such as Li look like initials");
+        return;
       }
-      results.push({
-        itemId: id,
-        title: (item.getField("title") as string) || "Untitled",
-        fixes,
-      });
     }
+    // The same words split in another way.
+    const other = known.find(k => k.fieldMode !== 1 && k.lastName !== c.lastName && words(fullName(k)) === words(name));
+    if (other) {
+      propose(i, { ...c, firstName: other.firstName, lastName: other.lastName }, !c.firstName, source,
+        c.firstName ? "the record splits this name differently" : undefined);
+    }
+  });
 
-    // Yield every 20 items
-    i++;
-    if (i % 20 === 0) {
-      await new Promise(r => setTimeout(r, 0));
-    }
+  if (record) {
+    const missing = planMissingAuthors(item, creators, effective, record, sameWork(item, record));
+    if (missing) changes.push(missing);
   }
-
-  Zotero.log(`[InstantCite] Creator fixer: fixed ${results.length} items`);
-  return results;
+  return changes;
 }
 
-/** Stand-in for an item whose creators can be changed without touching the item. */
-function creatorsDraft(item: any): any {
-  const creators = (item.getCreators() || []).map((c: any) => ({ ...c }));
+const isAuthorCreator = (c: JournalCreator) => c.creatorType === "author";
+const isPlaceholder = (c: JournalCreator) => !fullName(c) || /^(et al\.?|others)$/i.test(c.lastName);
+
+/** The record of the item's own identifier, with nothing in it that points to another work. */
+function sameWork(item: any, record: PaperResult): boolean {
+  return certainMatch({ ...factsOf(item), creators: creatorsOf(item).filter(c => !isPlaceholder(c)) }, record, true);
+}
+
+/**
+ * People the record has and the item lacks, each at their place. The user's own
+ * entries stay as they are. When one of them is not in the record nobody can
+ * say who is missing, so the additions are uncertain.
+ */
+function planMissingAuthors(
+  item: any, base: JournalCreator[], effective: JournalCreator[], record: PaperResult, sureRecord: boolean,
+): PlannedChange | null {
+  const source = sourceCreators(record);
+  const others = effective.filter(c => !isAuthorCreator(c));
+  const own = effective.filter(c => isAuthorCreator(c) && !isPlaceholder(c));
+  if (source.length <= own.length) return null;
+
+  const merged = mergeAuthorCreators(own, others, source);
+  const added = merged ? merged.added : source.filter(s => !effective.some(c => samePerson(c, s) || words(fullName(c)) === words(fullName(s))));
+  if (added.length === 0) return null;
+
+  const end = base.map(isAuthorCreator).lastIndexOf(true) + 1;
+  const order = merged ? merged.authors : [...own, ...added];
+  const edits: CreatorEdit[] = added.map(creator => {
+    const next = order.slice(order.indexOf(creator) + 1).find(c => !added.includes(c));
+    return { index: next ? effective.indexOf(next) : end, creator, insert: true };
+  });
+  base.forEach((c, index) => {
+    if (isAuthorCreator(c) && isPlaceholder(c)) edits.push({ index, creator: null });
+  });
   return {
-    itemType: item.itemType,
-    getField: (field: string) => item.getField(field),
-    getCreators: () => creators.map((c: any) => ({ ...c })),
-    setCreator: (index: number, creator: any) => { creators[index] = { ...creator }; },
+    field: "creators", old: base, new: [], creatorEdits: edits,
+    source: record.sources?.[0] || "CrossRef",
+    certain: !!merged && sureRecord,
+    reason: !merged ? "one of the item's authors is not in the record"
+      : sureRecord ? undefined : "the record may be another work",
   };
 }
 
-/** The creator's own role: Zotero returns creatorTypeID, not creatorType. */
-function roleOf(c: any): Record<string, any> {
-  if (c.creatorTypeID !== undefined) return { creatorTypeID: c.creatorTypeID };
-  return { creatorType: c.creatorType || "author" };
+async function regularItemIds(): Promise<number[]> {
+  const s = new Zotero.Search();
+  s.libraryID = Zotero.Libraries.userLibraryID;
+  s.addCondition("noChildren", "true" as any);
+  return s.search();
 }
 
-/**
- * Fix creators on a single Zotero item. Returns list of changes made.
- * Mutates the item but does NOT save (caller should saveTx).
- */
-export function fixItemCreators(item: any): string[] {
-  const creators = item.getCreators();
-  if (!creators || creators.length === 0) return [];
-
-  const itemType = item.itemType as string;
-  const isCase = itemType === "case";
-  const courtField = isCase ? safeGetField(item, "court") : "";
-  const fixes: string[] = [];
-
-  for (let i = 0; i < creators.length; i++) {
-    const c = creators[i];
-    // Skip already corporate
-    if (c.fieldMode === 1) continue;
-
-    const fullName = c.firstName
-      ? `${c.firstName} ${c.lastName}`.trim()
-      : c.lastName || "";
-
-    if (!fullName) continue;
-
-    // Fix 1: Name that matches the court field → should be corporate or removed
-    if (isCase && courtField && isCourtMatch(fullName, courtField)) {
-      item.setCreator(i, {
-        lastName: courtField,
-        ...roleOf(c),
-        fieldMode: 1,
-      } as any);
-      fixes.push(`Court as personal → corporate: "${fullName}"`);
-      continue;
-    }
-
-    // Fix 2: Corporate name parsed as personal
-    if (isCorporateAuthor(fullName)) {
-      item.setCreator(i, {
-        lastName: fullName,
-        ...roleOf(c),
-        fieldMode: 1,
-      } as any);
-      fixes.push(`Corporate detected: "${fullName}" → fieldMode:1`);
-      continue;
-    }
-
-    // Fix 3: Name/surname inversion heuristic
-    // If firstName looks like a surname and lastName looks like a first name
-    if (c.firstName && c.lastName) {
-      const swapped = detectInversion(c.firstName, c.lastName);
-      if (swapped) {
-        item.setCreator(i, {
-          firstName: c.lastName,
-          lastName: c.firstName,
-          ...roleOf(c),
-        } as any);
-        fixes.push(`Swapped: "${c.firstName} ${c.lastName}" → "${c.lastName} ${c.firstName}"`);
-      }
+async function eachItem(op: Operation, onProgress: Progress | undefined, visit: (item: any) => Promise<void>) {
+  const ids = await regularItemIds();
+  Zotero.log(`[InstantCite] Creators: scanning ${ids.length} items`);
+  for (let i = 0; i < ids.length; i++) {
+    ensureActive(op);
+    const item = Zotero.Items.get(ids[i]);
+    if (item && !item.isNote() && !item.isAttachment()) await visit(item);
+    if (i % 20 === 0) {
+      onProgress?.(i, ids.length);
+      await new Promise(r => setTimeout(r, 0));
     }
   }
-
-  return fixes;
+  ensureActive(op);
 }
 
-/**
- * Enhanced fix that also verifies creators against CrossRef when the item has a DOI.
- * - Fills in missing structured author names (lastName/firstName from CrossRef)
- * - Detects authors missing entirely from Zotero
- * - Validates corporate detection against CrossRef data
- */
-export async function fixItemCreatorsWithCrossRef(item: any): Promise<string[]> {
-  // IMPORTANT: fixItemCreators mutates the item, so get creators AFTER heuristic fixes
-  const fixes = fixItemCreators(item);
+const unanswered = (n: number) => n > 0 ? `${n} item(s) could not be checked online: no answer from the database.` : undefined;
 
-  // Then try CrossRef verification
-  const doi = ((item.getField("DOI") as string) ?? "").trim();
-  if (!doi) return fixes;
-
-  try {
-    const resp = await lookupCrossRefDOI(doi);
-    if (resp.results.length === 0) return fixes;
-    const crossrefPaper = resp.results[0];
-    const crossrefAuthors = crossrefPaper.authors ?? [];
-
-    if (crossrefAuthors.length === 0) return fixes;
-
-    // Re-read creators AFTER heuristic fixes (critical: avoids stale indexOf references)
-    const zoteroCreators = item.getCreators() || [];
-
-    // Build name set from post-fix creators
-    const zoteroNames = new Set<string>();
-    for (const c of zoteroCreators) {
-      const full = [c.firstName || "", c.lastName || ""].join(" ").trim().toLowerCase();
-      if (full) zoteroNames.add(full);
-      if (c.lastName) zoteroNames.add(c.lastName.toLowerCase());
-    }
-
-    // Check each CrossRef author against Zotero (only ADD missing, never remove)
-    for (const xa of crossrefAuthors) {
-      const xaFull = [xa.firstName || "", xa.lastName || ""].join(" ").trim();
-      const xaFullLower = xaFull.toLowerCase();
-      const xaName = xa.name?.toLowerCase() || "";
-
-      // Skip if already exists
-      if ((xaFullLower && zoteroNames.has(xaFullLower)) || (xaName && zoteroNames.has(xaName))) {
-        continue;
-      }
-
-      // Fuzzy match against current (post-fix) creators
-      let found = false;
-      const currentCreators = item.getCreators(); // always read fresh
-      for (let idx = 0; idx < currentCreators.length; idx++) {
-        const zc = currentCreators[idx];
-        if (zc.fieldMode === 1) continue; // skip corporate, can't structure those
-        const zcFull = [zc.firstName || "", zc.lastName || ""].join(" ").trim().toLowerCase();
-        if (zcFull && xaFullLower && (zcFull.includes(xaFullLower) || xaFullLower.includes(zcFull))) {
-          // Update structured name if CrossRef has better data
-          if (xa.lastName && xa.lastName !== zc.lastName) {
-            item.setCreator(idx, {
-              firstName: xa.firstName || zc.firstName || "",
-              lastName: xa.lastName,
-              ...roleOf(zc),
-            } as any);
-            fixes.push(`Structured name from CrossRef: "${zcFull}" → "${xa.lastName}, ${xa.firstName || ""}"`);
-          }
-          found = true;
-          break;
-        }
-      }
-
-      // Author from CrossRef not found in Zotero — ADD (never remove)
-      if (!found && crossrefAuthors.length > currentCreators.length) {
-        const newIdx = item.getCreators().length;
-        if (xa.isCorporate) {
-          item.setCreator(newIdx, {
-            lastName: xa.name || xa.lastName || "",
-            creatorType: "author",
-            fieldMode: 1,
-          } as any);
-          fixes.push(`+ Missing corporate author from CrossRef: "${xa.name || xa.lastName}"`);
-        } else if (xa.lastName) {
-          item.setCreator(newIdx, {
-            firstName: xa.firstName || "",
-            lastName: xa.lastName,
-            creatorType: "author",
-          });
-          fixes.push(`+ Missing author from CrossRef: "${xa.lastName}, ${xa.firstName || ""}"`);
-        }
+/** Fix Creators: the proposals for the whole library. Saves nothing. */
+export async function scanCreators(crossrefVerify: boolean, op: Operation, onProgress?: Progress): Promise<ReviewContent> {
+  const plans: ItemPlan[] = [];
+  let failed = 0;
+  await eachItem(op, onProgress, async item => {
+    const doi = crossrefVerify ? safeGetField(item, "DOI").trim() : "";
+    let record: PaperResult | null = null;
+    if (doi) {
+      try {
+        record = (await lookupCrossRefDOI(doi)).results[0] ?? null;
+      } catch (e) {
+        if (!isNotFoundError(e)) failed++;
       }
     }
-  } catch {
-    // CrossRef lookup failed — heuristic fixes still apply
-  }
+    // A mistyped DOI leads to somebody else's authors.
+    if (record && !titlesAgree(safeGetField(item, "title"), record.title)) record = null;
+    const changes = planCreatorFixes(item, record);
+    if (changes.length > 0) plans.push(planFor(item, changes));
+  });
+  return { plans, intro: unanswered(failed) };
+}
 
-  return fixes;
+/** The strict part of the name check, for the single-item AutoUpdate. */
+export function certainCreatorFixes(item: any): PlannedChange[] {
+  return planCreatorFixes(item).filter(c => c.certain);
 }
 
 /**
@@ -289,16 +235,65 @@ function safeGetField(item: any, field: string): string {
   try { return (item.getField(field) as string) || ""; } catch { return ""; }
 }
 
-/**
- * Show a progress/results dialog for the batch fixer.
- */
+export function isAuthor(c: any): boolean {
+  if (c.creatorTypeID !== undefined) return Zotero.CreatorTypes.getName(c.creatorTypeID) === "author";
+  return !c.creatorType || c.creatorType === "author";
+}
+
+/** The first database that knows the item, and whether it was found by the item's own identifier. */
+async function findAuthorRecord(item: any): Promise<{ paper: PaperResult | null; exact: boolean; failed: boolean }> {
+  const doi = safeGetField(item, "DOI").trim();
+  const isbn = safeGetField(item, "ISBN").trim();
+  let failed = false;
+  const ask = async (run: () => Promise<{ results: PaperResult[] }>, isOwn: (p: PaperResult) => boolean) => {
+    try {
+      const { results } = await run();
+      const own = results.find(isOwn);
+      return own || results[0] ? { paper: own ?? results[0], exact: !!own, failed: false } : null;
+    } catch (e) {
+      if (!isNotFoundError(e)) failed = true;
+      return null;
+    }
+  };
+  const ownIsbn = (p: PaperResult) => isbnCores(p.isbn ?? "").some(x => isbnCores(isbn).includes(x));
+  const found = (doi && await ask(() => lookupCrossRefDOI(doi), () => true))
+    || (isbn && item.itemType === "book" && (
+      await ask(() => searchOpenLibrary({ query: isbn, maxResults: 3 }), ownIsbn)
+      || await ask(() => searchGoogleBooks({ query: isbn, maxResults: 3 }), ownIsbn)))
+    || (doi && await ask(() => searchEuropePMC({ query: doi, maxResults: 3 }), p => sameDoi(p.doi, doi)));
+  return found || { paper: null, exact: false, failed };
+}
+
+/** Restore Authors: items that have fewer authors than their record. Saves nothing. */
+export async function scanMissingAuthors(op: Operation, onProgress?: Progress): Promise<ReviewContent> {
+  const plans: ItemPlan[] = [];
+  let failed = 0;
+  await eachItem(op, onProgress, async item => {
+    if (!safeGetField(item, "DOI").trim() && !safeGetField(item, "ISBN").trim()) return;
+    const { paper, exact, failed: noAnswer } = await findAuthorRecord(item);
+    if (!paper && noAnswer) failed++;
+    // A mistyped identifier, or a search fallback, can lead to another work.
+    if (!paper || !titlesAgree(safeGetField(item, "title"), paper.title)) return;
+
+    const base = creatorsOf(item);
+    const missing = planMissingAuthors(item, base, base, paper, exact && sameWork(item, paper));
+    if (!missing) return;
+    if (missing.reason?.startsWith("one of")) {
+      // The lists cannot be combined; the database list as a whole is the user's decision.
+      delete missing.creatorEdits;
+      missing.new = spliceAuthors(base, isAuthorCreator, sourceCreators(paper));
+      missing.reason = "replaces the whole author list; one of the item's authors is not in the record";
+    }
+    plans.push(planFor(item, [missing]));
+  });
+  return { plans, intro: unanswered(failed) };
+}
+
+/** Ask for the scope, then scan and preview. */
 export async function runFixerWithUI(): Promise<void> {
   const mainWin = Zotero.getMainWindow();
   if (!mainWin) return;
-
-  // Ask user what scope to fix
   const ps = Services.prompt;
-
   const flags = ps.BUTTON_POS_0 * ps.BUTTON_TITLE_IS_STRING +
     ps.BUTTON_POS_1 * ps.BUTTON_TITLE_IS_STRING +
     ps.BUTTON_POS_2 * ps.BUTTON_TITLE_CANCEL;
@@ -310,6 +305,7 @@ export async function runFixerWithUI(): Promise<void> {
     "• Corporate names parsed as personal (e.g. 'World Health Organization' split into first/last)\n" +
     "• Name/surname inversions\n" +
     "• Missing authors (CrossRef verification)\n\n" +
+    "Every change is shown first. Nothing is written until you apply it.\n\n" +
     "Which items to scan?",
     flags,
     "All Items + CrossRef",
@@ -318,232 +314,18 @@ export async function runFixerWithUI(): Promise<void> {
     null,
     {},
   );
-
   if (choice === 2) return;
-
-  const crossrefVerify = choice === 0;
-
-  // First: dry run to show preview
-  const preview = await fixCreatorsInLibrary({
-    caseItemsOnly: false,
-    dryRun: true,
-    crossrefVerify,
-  });
-
-  if (preview.length === 0) {
-    ps.alert(mainWin, "Fix Creators", "No issues found. All creators look correct.");
-    return;
-  }
-
-  // Show preview summary
-  const summary = preview.slice(0, 15).map(r =>
-    `• ${r.title.slice(0, 50)}${r.title.length > 50 ? "..." : ""}\n  ${r.fixes.join("; ")}`
-  ).join("\n\n");
-
-  const more = preview.length > 15 ? `\n\n...and ${preview.length - 15} more items.` : "";
-
-  const confirm = ps.confirmEx(
-    mainWin,
-    `Fix Creators — ${preview.length} items to fix`,
-    `${summary}${more}\n\nApply these fixes?`,
-    ps.BUTTON_POS_0 * ps.BUTTON_TITLE_IS_STRING +
-    ps.BUTTON_POS_1 * ps.BUTTON_TITLE_CANCEL,
-    "Apply Fixes",
-    "",
-    "",
-    null,
-    {},
-  );
-
-  if (confirm !== 0) return;
-
-  // Apply fixes
-  const results = await fixCreatorsInLibrary({
-    caseItemsOnly: false,
-    dryRun: false,
-    crossrefVerify,
-  });
-
-  ps.alert(
-    mainWin,
-    "Fix Creators — Done",
-    `Fixed creators in ${results.length} items.`,
-  );
+  openReview({ tool: "Fix Creators", scan: (op, onProgress) => scanCreators(choice === 0, op, onProgress) });
 }
 
-export function isAuthor(c: any): boolean {
-  if (c.creatorTypeID !== undefined) return Zotero.CreatorTypes.getName(c.creatorTypeID) === "author";
-  return !c.creatorType || c.creatorType === "author";
-}
-
-/**
- * Restore missing/damaged authors from CrossRef.
- * For items with DOIs that have 0 authors OR fewer authors than CrossRef,
- * completely replace the author list with CrossRef data.
- */
-export async function restoreAuthorsFromCrossRef(options?: {
-  dryRun?: boolean;
-}): Promise<FixResult[]> {
-  const dryRun = options?.dryRun ?? false;
-  const results: FixResult[] = [];
-
-  const libraryID = Zotero.Libraries.userLibraryID;
-  const s = new Zotero.Search();
-  s.libraryID = libraryID;
-  s.addCondition("noChildren", "true" as any);
-  const ids = await s.search();
-
-  let totalScanned = 0, totalWithID = 0, totalMatched = 0;
-
-  Zotero.log(`[InstantCite] Author restore: scanning ${ids.length} items`);
-
-  for (const id of ids) {
-    const item = Zotero.Items.get(id);
-    if (!item || item.isNote() || item.isAttachment()) continue;
-    totalScanned++;
-
-    const doi = ((item.getField("DOI") as string) ?? "").trim();
-    const isbn = ((item.getField("ISBN") as string) ?? "").trim();
-    const itemType = Zotero.ItemTypes.getName(item.itemTypeID);
-    const isBook = itemType === "book";
-
-    // Need at least DOI or ISBN to look up
-    if (!doi && !isbn) continue;
-    totalWithID++;
-
-    const currentCreators = item.getCreators() || [];
-    const nonEmptyCreators = currentCreators.filter((c: any) => {
-      // fieldMode:1 with empty lastName = corrupted corporate author
-      if (c.fieldMode === 1 && !(c.lastName || "").trim()) return false;
-      const full = [c.firstName || "", c.lastName || ""].join(" ").trim();
-      return full.length > 0;
-    });
-    // Editors, translators and the like are not in the databases' author lists.
-    const others = nonEmptyCreators.filter((c: any) => !isAuthor(c));
-    const zoteroCount = nonEmptyCreators.length - others.length;
-
-    try {
-    // Try to find paper in external databases
-    let paper: PaperResult | null = null;
-
-    // 1. DOI → CrossRef
-    if (doi) {
-      try {
-        const resp = await lookupCrossRefDOI(doi);
-        if (resp.results.length > 0) paper = resp.results[0];
-      } catch { /* */ }
-    }
-
-    // 2. ISBN → Open Library / Google Books (books)
-    if (!paper && isbn && isBook) {
-      try {
-        const resp = await searchOpenLibrary({ query: isbn, maxResults: 3 });
-        if (resp.results.length > 0) paper = resp.results[0];
-      } catch { /* */ }
-
-      if (!paper) {
-        try {
-          const resp = await searchGoogleBooks({ query: isbn, maxResults: 3 });
-          if (resp.results.length > 0) paper = resp.results[0];
-        } catch { /* */ }
-      }
-    }
-
-    // 3. DOI → Europe PMC (fallback)
-    if (!paper && doi) {
-      try {
-        const resp = await searchEuropePMC({ query: doi, maxResults: 3 });
-        if (resp.results.length > 0) paper = resp.results[0];
-      } catch { /* */ }
-    }
-
-    if (!paper) continue;
-    totalMatched++;
-    // A mistyped identifier, or a search fallback, can lead to another work.
-    if (!titlesAgree((item.getField("title") as string) || "", paper.title)) continue;
-    const srcAuthors = (paper.authors ?? []).filter(a => (a.lastName || a.name || "").trim());
-    if (srcAuthors.length === 0) continue;
-
-    // Don't touch if source has same or fewer authors than Zotero (unless Zotero has 0)
-    if (srcAuthors.length <= zoteroCount && zoteroCount > 0) continue;
-
-    const fixes: string[] = [];
-    fixes.push(`Restoring ${srcAuthors.length} authors from ${paper?.sources?.[0] || "CrossRef"} (had ${zoteroCount})`);
-
-    if (!dryRun) {
-      // Remove all existing creators
-      const numExisting = item.getCreators().length;
-      for (let i = numExisting - 1; i >= 0; i--) {
-        item.removeCreator(i);
-      }
-
-      // Add source authors
-      for (const xa of srcAuthors) {
-        if (xa.isCorporate) {
-          item.setCreator(item.getCreators().length, {
-            lastName: xa.name || xa.lastName || "",
-            creatorType: "author",
-            fieldMode: 1,
-          } as any);
-        } else {
-          item.setCreator(item.getCreators().length, {
-            firstName: xa.firstName || "",
-            lastName: xa.lastName || xa.name || "",
-            creatorType: "author",
-          });
-        }
-      }
-      for (const c of others) item.setCreator(item.getCreators().length, c);
-
-      await item.saveTx();
-    }
-
-    results.push({
-      itemId: id,
-      title: (item.getField("title") as string) || "Untitled",
-      fixes,
-    });
-  } catch {
-    // Skip failed lookups
-  }
-  }
-
-  Zotero.log(`[InstantCite] Author restore: scanned=${totalScanned} withID=${totalWithID} matched=${totalMatched} fixed=${results.length}`);
-  return results;
-}
-
-/**
- * UI for restoring damaged author lists from CrossRef.
- */
+/** UI for restoring damaged author lists. */
 export async function runAuthorRestoreWithUI(): Promise<void> {
   const mainWin = Zotero.getMainWindow();
   if (!mainWin) return;
-
-  const ps = Services.prompt;
-  Zotero.log("[InstantCite] Restore Authors UI: opened");
-
-  if (!ps.confirm(mainWin, "Restore Authors",
-    "Scan all items with DOI/ISBN and restore missing/damaged\n" +
-    "authors from CrossRef, Europe PMC, Open Library, and Google Books.\n\n" +
-    "If an external database has MORE authors than your Zotero item,\n" +
-    "the author list will be REPLACED with the database version.\n\n" +
-    "This is automatic — no preview, just results at the end.\n\n" +
+  if (!Services.prompt.confirm(mainWin, "Restore Authors",
+    "Scan all items with DOI/ISBN for missing/damaged authors, using\n" +
+    "CrossRef, Europe PMC, Open Library, and Google Books.\n\n" +
+    "Every change is shown first. Nothing is written until you apply it.\n\n" +
     "Start?")) return;
-
-  // Direct apply — no preview
-  Zotero.log("[InstantCite] Restore Authors: scanning and fixing...");
-  const results = await restoreAuthorsFromCrossRef({ dryRun: false });
-  Zotero.log(`[InstantCite] Restore Authors: done — ${results.length} items fixed`);
-
-  if (results.length === 0) {
-    ps.alert(mainWin, "Restore Authors", "No items needed author restoration.\n\nAll items already have more or equal authors compared to external databases.");
-    return;
-  }
-
-  const summary = results.slice(0, 15).map(r =>
-    `${r.title.slice(0, 70)}${r.title.length > 70 ? "..." : ""}\n  ${r.fixes[0]}`
-  ).join("\n\n");
-  const more = results.length > 15 ? `\n\n...and ${results.length - 15} more items.` : "";
-
-  ps.alert(mainWin, `Restore Authors — ${results.length} items fixed`, summary + more);
+  openReview({ tool: "Restore Authors", scan: scanMissingAuthors });
 }

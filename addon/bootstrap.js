@@ -24,6 +24,9 @@ async function startup({ id, version, resourceURI, rootURI }, reason) {
   } catch (e) {
     // Components.utils.reportError deprecated in newer Gecko — use console.error fallback
     try { Components.utils.reportError(e); } catch (_) { console.error("[InstantCite] Startup error:", e); }
+    // Zotero does not call shutdown for an add-on that failed to start.
+    try { Zotero.__addonInstance__?.hooks?.onShutdown(); } catch (_) { /* reported above */ }
+    releaseChrome();
     throw e;
   }
 }
@@ -41,8 +44,14 @@ async function shutdown({ id, version, resourceURI, rootURI }, reason) {
     return;
   }
 
-  await Zotero.__addonInstance__?.hooks?.onShutdown();
+  try {
+    await Zotero.__addonInstance__?.hooks?.onShutdown();
+  } finally {
+    releaseChrome();
+  }
+}
 
+function releaseChrome() {
   if (chromeHandle) {
     chromeHandle.destruct();
     chromeHandle = null;

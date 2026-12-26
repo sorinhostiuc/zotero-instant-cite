@@ -105,7 +105,8 @@ export async function lookupCrossRefDOI(doi: string): Promise<SearchResponse> {
     };
   } catch (e: any) {
     const msg = String(e?.message ?? e);
-    if (msg.includes("HTTP 404")) {
+    // Zotero words it "failed with status code 404".
+    if (/HTTP 404\b|status code 404\b/.test(msg)) {
       // DOI not registered with CrossRef — empty result, not an error.
       return { source: "CrossRef", results: [], totalCount: 0, searchTimeMs: Date.now() - start };
     }
@@ -178,9 +179,12 @@ function mapCrossRefItem(item: any): PaperResult {
     return { name: displayName, lastName, firstName, orcid, affiliation };
   }).filter((a: Author) => (a.name ?? "").trim() !== "");
 
-  const year = item.published?.["date-parts"]?.[0]?.[0] ??
-    item["published-print"]?.["date-parts"]?.[0]?.[0] ??
-    item["published-online"]?.["date-parts"]?.[0]?.[0] ?? 0;
+  // Citations use the issue (print) year; "published" is the earlier of print and online.
+  const years: number[] = [item["published-print"], item["journal-issue"]?.["published-print"],
+    item.published, item.issued, item["published-online"]]
+    .map(d => d?.["date-parts"]?.[0]?.[0]).filter(y => typeof y === "number" && y > 0);
+  const year = years[0] ?? 0;
+  const altYears = [...new Set(years)].filter(y => y !== year);
 
   const doi = item.DOI ?? undefined;
 
@@ -217,6 +221,7 @@ function mapCrossRefItem(item: any): PaperResult {
     title: unescapeAmp(Array.isArray(item.title) ? item.title[0] ?? "" : item.title ?? ""),
     authors,
     year,
+    altYears: altYears.length > 0 ? altYears : undefined,
     journal: unescapeAmp(journal || publisher || ""),
     journalAbbreviation,
     issn,

@@ -71,7 +71,8 @@ export function extractDocumentItemIds(citationsByItemID: unknown): Set<number> 
 
   return new Set(
     rawIds
-      .map(id => typeof id === "number" ? id : parseInt(String(id), 10))
+      // Number, not parseInt: "12AB/x" is a reference embedded in the document, not item 12
+      .map(id => Number(id))
       .filter(id => Number.isFinite(id) && id > 0),
   );
 }

@@ -1,6 +1,10 @@
+import { normalizeTitle } from "./utils/doi";
 import type { PaperResult } from "./api/types";
+import { factsOf, titleMatchIsSameWork } from "./utils/match";
 import { isAutoDownloadPDF } from "./preferences";
 import { translatorItemForSaving } from "./api/web-page";
+import { ensureActive, isShutDown } from "./lifecycle";
+import { isCorporateAuthor, parseAuthorName } from "./utils/names";
 
 /**
  * Add paper to Zotero library.
@@ -129,6 +133,7 @@ async function addTranslatedItem(paper: PaperResult): Promise<Zotero.Item> {
   const item = new Zotero.Item(json.itemType);
   item.libraryID = Zotero.Libraries.userLibraryID;
   item.fromJSON(json);
+  ensureActive();
   await item.saveTx();
   (paper as any)._zoteroItemId = item.id;
   Zotero.log("[InstantCite] Added from web page: " + paper.title);
@@ -137,6 +142,7 @@ async function addTranslatedItem(paper: PaperResult): Promise<Zotero.Item> {
 
 /** Add authors to a Zotero item and save */
 async function addAuthorsToItem(item: Zotero.Item, paper: PaperResult) {
+  ensureActive();
   const validAuthors = paper.authors.filter(a => a.name.trim() !== "");
   for (const author of validAuthors) {
     // Prefer structured data the API already gave us — bypass heuristics.
@@ -180,48 +186,6 @@ async function addAuthorsToItem(item: Zotero.Item, paper: PaperResult) {
   await item.saveTx();
 }
 
-/** Check if author name looks like a corporate/collaborative group */
-export function isCorporateAuthor(name: string): boolean {
-  const lower = name.toLowerCase();
-
-  // Academic/research group patterns
-  const academicTerms = [
-    "collaborat", "consortium", "committee", "group", "network",
-    "initiative", "project", "investigators", "working",
-    "organization", "organisation", "society", "association",
-    "council", "foundation", "institute", "center", "centre", "team",
-    "university", "college", "academy", "laboratory", "laborator",
-    "database", "registry", "observatory", "repository", "panel",
-    "survey", "study group", "forum", "task force",
-  ];
-
-  // Legal/governmental entity patterns
-  const legalTerms = [
-    "court", "tribunal", "appeals", "supreme", "district",
-    "circuit", "federal", "state of", "republic", "kingdom",
-    "ministry", "department", "commission", "agency", "bureau",
-    "office of", "board of", "authority", "administration",
-    "government", "parliament", "congress", "senate",
-    "united states", "united nations", "european",
-  ];
-
-  // Medical/corporate patterns
-  const orgTerms = [
-    "hospital", "clinic", "corporation", "company", "inc.",
-    "ltd.", "llc", "gmbh", "s.r.l.", "s.a.",
-  ];
-
-  for (const term of [...academicTerms, ...legalTerms, ...orgTerms]) {
-    if (lower.includes(term)) return true;
-  }
-
-  // If name has more than 5 words, likely a group name
-  if (name.trim().split(/\s+/).length > 5) return true;
-
-  // Pattern: "X of Y" or "X v. Y" (legal case parties are NOT corporate — handle elsewhere)
-  return false;
-}
-
 /** Safely set a field, ignoring errors for unsupported fields */
 function trySetField(item: Zotero.Item, field: string, value: string) {
   try { item.setField(field as any, value); } catch { /* field not valid for this item type */ }
@@ -239,8 +203,9 @@ function tryDownloadPDFBackground(item: Zotero.Item, paper: PaperResult) {
  * landing page so the user still has one click to reach the source.
  */
 async function ensurePDFOrLandingLink(item: Zotero.Item, paper: PaperResult) {
+  if (isShutDown()) return;
   const downloaded = await tryDownloadPDF(item, paper);
-  if (downloaded) return;
+  if (downloaded || isShutDown()) return;
   await trySaveLandingLink(item, paper);
 }
 
@@ -376,6 +341,7 @@ async function tryDownloadPDF(item: Zotero.Item, paper: PaperResult): Promise<bo
   // 2. If article is Open Access or has a DOI, try Zotero's built-in PDF finder.
   //    These helpers don't throw on "no PDF found" — they silently add nothing,
   //    so we have to detect success by checking attachments after the call.
+  if (isShutDown()) return false;
   if (paper.doi || paper.isOpenAccess) {
     try {
       if (typeof (Zotero.Attachments as any).addAvailableFile === "function") {
@@ -400,47 +366,42 @@ function hasPDFAttachment(item: Zotero.Item): boolean {
   return false;
 }
 
-export function parseAuthorName(name: string): { lastName: string; firstName: string } {
-  const trimmed = name.trim();
-  if (!trimmed) return { lastName: "", firstName: "" };
-
-  // Format 1: "Last, First" (comma-separated — most databases)
-  if (trimmed.includes(",")) {
-    const [last, ...rest] = trimmed.split(",");
-    return { lastName: last.trim(), firstName: rest.join(",").trim() };
-  }
-
-  const parts = trimmed.split(/\s+/);
-  if (parts.length <= 1) return { lastName: parts[0], firstName: "" };
-
-  // Format 2: "LastName INITIALS" (e.g. "Smith JA", "Zhang WL")
-  // Last part is all uppercase and short → initials (firstName), rest is lastName
-  const lastPart = parts[parts.length - 1];
-  if (lastPart.length <= 3 && lastPart === lastPart.toUpperCase() && /^[A-Z]+$/.test(lastPart)) {
-    return { lastName: parts.slice(0, -1).join(" "), firstName: lastPart };
-  }
-
-  // Format 3: "First Last" (natural order — 2 parts)
-  // Last part is lastName, rest is firstName
-  return { lastName: parts[parts.length - 1], firstName: parts.slice(0, -1).join(" ") };
-}
-
 function sameText(a: string, b: string): boolean {
   return (a || "").trim().toLowerCase() === (b || "").trim().toLowerCase();
 }
 
-/** Same title, but another DOI or a year more than one apart (editorials, annual reports, editions). */
+/** Same title is not the same work: authors, year, edition and identifiers decide. */
 function isDifferentWork(item: Zotero.Item, paper: PaperResult): boolean {
-  let doi = "";
-  try { doi = (item.getField("DOI") as string) || ""; } catch { /* no DOI field on this type */ }
-  doi = doi.replace(/^https?:\/\/(dx\.)?doi\.org\//i, "");
-  if (doi && paper.doi && !sameText(doi, paper.doi)) return true;
-  const year = parseInt(((item.getField("date") as string) || "").match(/\b\d{4}\b/)?.[0] || "0", 10);
-  return year > 0 && paper.year > 0 && Math.abs(year - paper.year) > 1;
+  return !titleMatchIsSameWork(factsOf(item),
+    { ...paper, itemType: paper.zoteroJSON?.itemType || paper.itemType, edition: paper.zoteroJSON?.edition });
+}
+
+/** Attachments and notes can carry the same title or identifier; none of them is a reference. */
+const regularItems = (items: any): Zotero.Item[] =>
+  (items as any[]).filter(i => !!i && i.isRegularItem?.() !== false);
+
+/** Zotero's search is literal: diacritics and punctuation would hide the item. */
+async function sameTitleItems(libraryID: number, title: string): Promise<Zotero.Item[]> {
+  const db = (Zotero as any).DB;
+  if (!db?.queryAsync) return [];
+  // Statutes, cases and e-mails keep their title in a field of their own.
+  const fields = ["title", "nameOfAct", "caseName", "subject"]
+    .map(name => (Zotero as any).ItemFields.getID(name)).filter(Boolean);
+  const rows = await db.queryAsync(
+    "SELECT itemID, value FROM items JOIN itemData USING (itemID) JOIN itemDataValues USING (valueID) "
+    + `WHERE libraryID=? AND fieldID IN (${fields.map(() => "?")}) AND itemID NOT IN (SELECT itemID FROM deletedItems)`,
+    [libraryID, ...fields],
+  );
+  const wanted = normalizeTitle(title);
+  const ids: number[] = [];
+  for (const row of rows ?? []) {
+    if (normalizeTitle(String(row.value)) === wanted) ids.push(row.itemID);
+  }
+  return ids.length > 0 ? (Zotero.Items as any).getAsync(ids) : [];
 }
 
 /** Find existing item by DOI, ISBN, PMID (in extra), or exact title */
-async function findExisting(paper: PaperResult): Promise<Zotero.Item | null> {
+export async function findExisting(paper: PaperResult): Promise<Zotero.Item | null> {
   const libraryID = Zotero.Libraries.userLibraryID;
 
   // 1. DOI
@@ -449,7 +410,8 @@ async function findExisting(paper: PaperResult): Promise<Zotero.Item | null> {
     s.libraryID = libraryID;
     s.addCondition("DOI", "is", paper.doi);
     const ids = await s.search();
-    if (ids.length > 0) return Zotero.Items.get(ids[0]);
+    const hit = regularItems(Zotero.Items.get(ids))[0];
+    if (hit) return hit;
   }
 
   // 2. ISBN
@@ -459,7 +421,7 @@ async function findExisting(paper: PaperResult): Promise<Zotero.Item | null> {
     s.addCondition("ISBN", "is", paper.isbn);
     // A chapter carries the ISBN of its book: match books with books, chapters by title.
     const isChapter = paper.itemType === "bookSection";
-    const hit = Zotero.Items.get(await s.search()).find(item =>
+    const hit = regularItems(Zotero.Items.get(await s.search())).find(item =>
       (item.itemType === "bookSection") === isChapter
       && (!isChapter || sameText(item.getField("title") as string, paper.title)));
     if (hit) return hit;
@@ -472,7 +434,7 @@ async function findExisting(paper: PaperResult): Promise<Zotero.Item | null> {
     s.addCondition("extra", "contains", "PMID: " + paper.pmid);
     // "contains" also finds longer PMIDs that start with this one
     const exact = new RegExp("PMID:\\s*" + paper.pmid + "(?!\\d)");
-    const hit = Zotero.Items.get(await s.search()).find(item => exact.test(item.getField("extra") as string));
+    const hit = regularItems(Zotero.Items.get(await s.search())).find(item => exact.test(item.getField("extra") as string));
     if (hit) return hit;
   }
 
@@ -481,9 +443,12 @@ async function findExisting(paper: PaperResult): Promise<Zotero.Item | null> {
     const s = new Zotero.Search();
     s.libraryID = libraryID;
     s.addCondition("title", "is", paper.title);
-    const hit = Zotero.Items.get(await s.search()).find(item => !isDifferentWork(item, paper));
+    const hit = regularItems(Zotero.Items.get(await s.search())).find(item => !isDifferentWork(item, paper))
+      ?? regularItems(await sameTitleItems(libraryID, paper.title)).find(item => !isDifferentWork(item, paper));
     if (hit) return hit;
   }
 
   return null;
 }
+
+export { isCorporateAuthor, parseAuthorName };

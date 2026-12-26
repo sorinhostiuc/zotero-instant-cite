@@ -7,6 +7,7 @@
  */
 
 import { mergeItems, scoreItemForMaster } from "./dedup-manager";
+import { noticeKind, titleConflict } from "./utils/doi";
 
 interface MergeOptions {
   /** Items selected by user — must all be from the local Zotero library */
@@ -168,16 +169,44 @@ export function openMergeDialog(doc: Document, opts: MergeOptions) {
       if (opts.onMerged) opts.onMerged(master);
     } catch (err) {
       Zotero.log("[InstantCite] Merge failed: " + err);
-      mergeBtn.textContent = "Merge failed — see Zotero log";
+      mergeBtn.textContent = "Merge failed";
       mergeBtn.style.color = "#d32f2f";
+      intro.style.color = "#d32f2f";
+      intro.textContent = "Merge failed, the items were left as they were. " + ((err as any)?.message ?? err);
       cancelBtn.disabled = false;
     }
   });
 }
 
 /** Collect non-blocking warnings — things worth flagging but never blocking. */
-function collectWarnings(items: Zotero.Item[]): string[] {
+export function collectWarnings(items: Zotero.Item[]): string[] {
   const warnings: string[] = [];
+  const read = (it: Zotero.Item, field: string) => {
+    try { return String(it.getField(field as any) || "").trim(); } catch { return ""; /* not on this type */ }
+  };
+
+  if (new Set(items.map(it => it.libraryID)).size > 1) {
+    warnings.push("Items are in different libraries. Zotero cannot merge them.");
+  }
+
+  // One work and something published about it, or another version of it
+  const titles = items.map(it => read(it, "title"));
+  const notices = new Set(titles.map(noticeKind));
+  if (notices.size > 1) {
+    warnings.push("Not all items are the same kind of publication: " + Array.from(notices).filter(Boolean).join(", ")
+      + ". A correction or retraction notice is a separate work.");
+  } else if (titles.some((t, i) => titles.slice(i + 1).some(u => titleConflict(t, u)))) {
+    warnings.push("The titles point to different editions, parts or works.");
+  }
+  const preprints = items.filter(it => Zotero.ItemTypes.getName(it.itemTypeID) === "preprint"
+    || /^10\.(1101|48550|2139|21203|20944|26434)\//.test(read(it, "DOI"))).length;
+  if (preprints > 0 && preprints < items.length) {
+    warnings.push("A preprint and a published version are selected. They can differ in content.");
+  }
+  const editions = new Set(items.map(it => read(it, "edition").toLowerCase()).filter(Boolean));
+  if (editions.size > 1) {
+    warnings.push("Items are different editions: " + Array.from(editions).join(", ") + ".");
+  }
 
   // Different DOIs
   const dois = new Set<string>();

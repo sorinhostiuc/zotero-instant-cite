@@ -1,3 +1,4 @@
+import { expandPages } from "../utils/match";
 import { fetchJSON, fetchXML } from "./base-client";
 import { buildFieldedQuery, hasFieldedTerms } from "../utils/advanced-search";
 import type { PaperResult, SearchOptions, SearchResponse, Author } from "./types";
@@ -91,6 +92,8 @@ function parsePubMedXMLDoc(doc: Document): PaperResult[] {
       article.querySelector("PubDate MedlineDate")?.textContent?.slice(0, 4) ??
       "0";
     const year = parseInt(yearStr, 10);
+    const online = parseInt(article.querySelector("ArticleDate Year")?.textContent ?? "", 10);
+    const altYears = online && online !== year ? [online] : undefined;
 
     // Journal
     const journal = article.querySelector("Journal Title")?.textContent ??
@@ -102,7 +105,12 @@ function parsePubMedXMLDoc(doc: Document): PaperResult[] {
     const journalIssue = article.querySelector("JournalIssue");
     const volume = journalIssue?.querySelector("Volume")?.textContent || undefined;
     const issue = journalIssue?.querySelector("Issue")?.textContent || undefined;
-    const pages = article.querySelector("Pagination MedlinePgn")?.textContent ?? undefined;
+    // MedlinePgn abbreviates ("1023-30"); several ranges exist only there.
+    const medline = article.querySelector("Pagination MedlinePgn")?.textContent ?? "";
+    const startPage = article.querySelector("Pagination StartPage")?.textContent ?? "";
+    const endPage = article.querySelector("Pagination EndPage")?.textContent ?? "";
+    const pages = expandPages(startPage && endPage && !medline.includes(",")
+      ? `${startPage}-${endPage}` : medline) || undefined;
 
     // DOI
     // Only the article's own ids: each cited reference carries an ArticleIdList too.
@@ -129,6 +137,7 @@ function parsePubMedXMLDoc(doc: Document): PaperResult[] {
       title,
       authors,
       year,
+      altYears,
       journal,
       journalAbbreviation,
       issn,

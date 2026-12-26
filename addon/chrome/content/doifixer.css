@@ -73,6 +73,12 @@
   word-break: break-word;
 }
 
+/* One change with its own checkbox. */
+.doifix-field {
+  display: flex;
+  gap: 8px;
+}
+
 .doifix-old {
   color: var(--instantcite-old-value);
   text-decoration: line-through;
@@ -102,6 +108,7 @@
 
 .doifix-badge-mismatch { background: #ffebee; color: #c62828; }
 .doifix-badge-malformed { background: #fff3e0; color: #e65100; }
+.doifix-badge-certain { background: #e8f5e9; color: #2e7d32; }
 .doifix-badge-dead { background: #eceff1; color: #546e7a; }
 
 .doifix-footer {

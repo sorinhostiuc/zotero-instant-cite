@@ -12,6 +12,8 @@ import {
   type ApplyOutcome,
   type DoiFinding,
 } from "./doi-fixer";
+import { beginOperation, endOperation, trackWindow } from "./lifecycle";
+import { addJournalButtons } from "./review-dialog";
 
 const DIALOG_URL = "chrome://instantcite/content/doifixer.xhtml";
 const DIALOG_NAME = "instantcite-doifixer";
@@ -21,6 +23,7 @@ type MainWindowWithOpenDialog = Window & { openDialog: (...args: any[]) => Windo
 
 export function openDoiFixerDialog(mainWindow: MainWindowWithOpenDialog): Window {
   const win = mainWindow.openDialog(DIALOG_URL, DIALOG_NAME, DIALOG_FEATURES);
+  trackWindow(win);
   win.addEventListener("load", () => { void runDialog(win); }, { once: true } as any);
   return win;
 }
@@ -39,19 +42,21 @@ async function runDialog(win: Window) {
   const selectNoneBtn = el("doifix-select-none") as HTMLButtonElement;
   const closeBtn = el("doifix-close") as HTMLButtonElement;
 
-  let cancelled = false;
-  const cancel = () => { cancelled = true; try { win.close(); } catch { /* ignore */ } };
-  cancelBtn.addEventListener("click", cancel);
-  closeBtn.addEventListener("click", cancel);
-  win.addEventListener("unload", () => { cancelled = true; }, { once: true } as any);
+  const op = beginOperation();
+  let applying = false;
+  const close = () => { op.cancelled = true; try { win.close(); } catch { /* ignore */ } };
+  // While saving, Cancel stops after the current item and shows what was done.
+  cancelBtn.addEventListener("click", () => { if (applying) op.cancelled = true; else close(); });
+  closeBtn.addEventListener("click", close);
+  win.addEventListener("unload", () => { op.cancelled = true; endOperation(op); }, { once: true } as any);
 
   // --- Scan ---
   let findings: DoiFinding[] = [];
   try {
     findings = await scanLibraryForDoiIssues({
-      shouldCancel: () => cancelled,
+      shouldCancel: () => op.cancelled,
       onProgress: (done, total, phase) => {
-        if (cancelled) return;
+        if (op.cancelled) return;
         const pct = total > 0 ? Math.round((done / total) * 100) : 0;
         progressBar.style.width = `${pct}%`;
         status.textContent = phase === "resolve"
@@ -60,11 +65,12 @@ async function runDialog(win: Window) {
       },
     });
   } catch (e: any) {
+    if (op.cancelled) return;
     status.textContent = `Scan failed: ${e?.message ?? e}`;
     return;
   }
 
-  if (cancelled) return;
+  if (op.cancelled) return;
 
   progressBar.style.width = "100%";
 
@@ -89,10 +95,10 @@ async function runDialog(win: Window) {
   // --- Review ---
   status.textContent = `Scan complete — ${actionable.length} item(s) with a wrong DOI.`;
 
-  // `repair` is checked by default; `orphan` clears a field, so it opts in.
-  const selected = new Set<number>(
-    actionable.filter(f => f.plan!.kind === "repair").map(f => f.itemId),
-  );
+  // Only a proved repair is checked by default; the rest are ticked one by one.
+  const certain = actionable.filter(f => f.certain);
+  const uncertain = actionable.length - certain.length;
+  const selected = new Set<number>(certain.map(f => f.itemId));
 
   const updateSummary = () => {
     const chosen = actionable.filter(f => selected.has(f.itemId));
@@ -101,6 +107,7 @@ async function runDialog(win: Window) {
     summary.textContent =
       `${chosen.length} selected — ${chosen.length - cleared} DOI(s) corrected, ` +
       `${cleared} cleared, up to ${created} new reference(s) created` +
+      (uncertain > 0 ? ` · ${uncertain} uncertain, tick one by one` : "") +
       (dead.length > 0 ? ` · ${dead.length} unresolvable (not touched)` : "");
     applyBtn.disabled = chosen.length === 0;
   };
@@ -114,23 +121,26 @@ async function runDialog(win: Window) {
   renderDeadRows(doc, list, dead);
 
   const setAll = (on: boolean) => {
-    selected.clear();
+    if (on) for (const finding of certain) selected.add(finding.itemId);
+    else selected.clear();
     for (const finding of actionable) {
-      if (on) selected.add(finding.itemId);
       const row = rows.get(finding.itemId)!;
       const box = row.querySelector(".doifix-check") as HTMLInputElement;
-      box.checked = on;
-      row.classList.toggle("selected", on);
+      box.checked = selected.has(finding.itemId);
+      row.classList.toggle("selected", box.checked);
     }
     updateSummary();
   };
   selectAllBtn.addEventListener("click", () => setAll(true));
   selectNoneBtn.addEventListener("click", () => setAll(false));
+  selectAllBtn.title = "Uncertain changes are not included";
 
   updateSummary();
 
   // --- Apply ---
   applyBtn.addEventListener("click", () => {
+    if (applying) return;
+    applying = true;
     void (async () => {
       const chosen = actionable.filter(f => selected.has(f.itemId));
       applyBtn.disabled = true;
@@ -139,11 +149,29 @@ async function runDialog(win: Window) {
       status.textContent = `Applying ${chosen.length} fix(es)…`;
       progressBar.style.width = "0%";
 
-      const outcomes = await applyDoiFindings(chosen);
-      if (cancelled) return;
+      for (const box of list.querySelectorAll(".doifix-check")) (box as HTMLInputElement).disabled = true;
+      let result: Awaited<ReturnType<typeof applyDoiFindings>>;
+      try {
+        result = await applyDoiFindings(chosen, op, (done, total) => {
+          if (win.closed) return;
+          progressBar.style.width = `${Math.round((done / total) * 100)}%`;
+          status.textContent = `Applying… ${done} / ${total}`;
+        });
+      } catch (e: any) {
+        if (!win.closed) { status.textContent = String(e?.message ?? e); cancelBtn.textContent = "Close"; }
+        return;
+      } finally {
+        applying = false;
+      }
+      if (win.closed) return;
 
       progressBar.style.width = "100%";
-      renderOutcomes(doc, list, status, summary, outcomes);
+      renderOutcomes(doc, list, status, summary, result.outcomes);
+      if (result.cancelled) status.textContent = "Cancelled. Nothing more is saved.";
+      addJournalButtons(win, result.journal);
+      if (result.journalError) {
+        status.textContent += ` The journal file could not be completed (${result.journalError}): export it before closing this window.`;
+      }
       cancelBtn.textContent = "Close";
     })();
   });
@@ -179,7 +207,14 @@ function buildRow(
   title.className = "doifix-title";
   title.textContent = finding.title;
   title.appendChild(badge(doc, finding.verdict));
+  title.appendChild(badge(doc, finding.certain ? "certain" : "uncertain", finding.certain ? "certain" : "malformed"));
   body.appendChild(title);
+  if (finding.note) {
+    const note = doc.createElement("div");
+    note.className = "doifix-line";
+    note.textContent = "Uncertain: " + finding.note;
+    body.appendChild(note);
+  }
 
   const doiLine = doc.createElement("div");
   doiLine.className = "doifix-line";
@@ -199,6 +234,11 @@ function buildRow(
   }
   doiLine.appendChild(newSpan);
   body.appendChild(doiLine);
+
+  const extraLine = doc.createElement("div");
+  extraLine.className = "doifix-line";
+  extraLine.textContent = `Extra: adds "${plan.extraLine}"` + (plan.tags.length ? ` · Tag: adds "${plan.tags.join('", "')}"` : "");
+  body.appendChild(extraLine);
 
   if (finding.resolvedTitle) {
     const wrongLine = doc.createElement("div");
@@ -234,7 +274,7 @@ function renderDeadRows(doc: Document, list: Element, dead: DoiFinding[]) {
 
     const line = doc.createElement("div");
     line.className = "doifix-line";
-    line.textContent = `DOI ${finding.oldDoi} could not be resolved — left untouched.`;
+    line.textContent = `DOI ${finding.oldDoi} ${finding.note ?? "could not be resolved — left untouched."}`;
     body.appendChild(line);
 
     row.appendChild(body);
@@ -242,9 +282,9 @@ function renderDeadRows(doc: Document, list: Element, dead: DoiFinding[]) {
   }
 }
 
-function badge(doc: Document, verdict: string): HTMLElement {
+function badge(doc: Document, verdict: string, look = verdict): HTMLElement {
   const el = doc.createElement("span");
-  el.className = `doifix-badge doifix-badge-${verdict}`;
+  el.className = `doifix-badge doifix-badge-${look}`;
   el.textContent = verdict;
   return el;
 }
@@ -258,16 +298,18 @@ function renderOutcomes(
 ) {
   while (list.firstChild) list.removeChild(list.firstChild);
 
-  const corrected = outcomes.filter(o => o.repaired === "doi-corrected" && !o.error).length;
-  const cleared = outcomes.filter(o => o.repaired === "doi-cleared" && !o.error).length;
-  const created = outcomes.filter(o => o.createdTitle && !o.alreadyPresent && !o.error).length;
-  const skipped = outcomes.filter(o => o.alreadyPresent).length;
+  const corrected = outcomes.filter(o => o.repaired === "doi-corrected" && !o.skipped).length;
+  const cleared = outcomes.filter(o => o.repaired === "doi-cleared" && !o.skipped).length;
+  const created = outcomes.filter(o => o.createdTitle && !o.alreadyPresent).length;
+  const present = outcomes.filter(o => o.alreadyPresent).length;
+  const skipped = outcomes.filter(o => o.skipped).length;
   const failed = outcomes.filter(o => o.error).length;
 
   status.textContent = "Done.";
   summary.textContent =
     `${corrected} DOI(s) corrected · ${cleared} cleared · ${created} new reference(s) · ` +
-    `${skipped} already in library` + (failed > 0 ? ` · ${failed} failed` : "");
+    `${present} already in library` + (skipped > 0 ? ` · ${skipped} not changed` : "") +
+    (failed > 0 ? ` · ${failed} recovery failed` : "");
 
   for (const outcome of outcomes) {
     const row = doc.createElement("div");
@@ -283,7 +325,8 @@ function renderOutcomes(
 
     const line = doc.createElement("div");
     line.className = "doifix-line";
-    line.textContent = outcome.repaired === "doi-corrected"
+    if (outcome.skipped) line.classList.add("doifix-removed");
+    line.textContent = outcome.skipped ? `Not changed. ${outcome.skipped}` : outcome.repaired === "doi-corrected"
       ? `DOI set to ${outcome.newDoi}`
       : "DOI cleared and tagged for review";
     body.appendChild(line);

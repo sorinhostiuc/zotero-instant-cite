@@ -1,5 +1,5 @@
 import { getPaperZoteroItemId } from "./document-priority";
-import { authorsAgree } from "./doi";
+import { authorsAgree, noticeKind } from "./doi";
 import { normalizeForSearch } from "./text-normalizer";
 import type { PaperResult } from "../api/types";
 import { isLegislativeReference, parseLegislativeReference } from "./legislative-detector";
@@ -129,7 +129,11 @@ function mergePapers(a: PaperResult, b: PaperResult): PaperResult {
 
 /** Jaccard similarity on word bigrams — fast and good enough for title matching */
 export function titleSimilarity(a: string, b: string): number {
-  const normalize = (s: string) => normalizeForSearch(s).replace(/[^\p{L}\p{N}\s]/gu, "").trim();
+  if (noticeKind(a) !== noticeKind(b)) return 0.0;
+  // CJK has no spaces between words: count each character as one.
+  const normalize = (s: string) => normalizeForSearch(s)
+    .replace(/([\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}])/gu, " $1 ")
+    .replace(/[^\p{L}\p{N}\s]/gu, "").trim();
   const na = normalize(a);
   const nb = normalize(b);
 

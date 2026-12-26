@@ -26,13 +26,15 @@ import { searchEuropePMC } from "./api/europepmc";
 import { addToZotero } from "./zotero-bridge";
 import { titleSimilarity } from "./utils/deduplicator";
 import {
-  authorsAgree,
   europePmcDoiQuery,
   isWellFormedDoi,
   normalizeDoi,
   sameDoi,
   titlesAgree,
 } from "./utils/doi";
+import { authorsCompatible, certainMatch, factsOf, isNotFoundError } from "./utils/match";
+import { Journal, planFor, readValue, resolvePlan, saveItemChanges, type JournalEntry, type PlannedChange } from "./change-journal";
+import { ensureActive, OperationCancelled, type Operation } from "./lifecycle";
 import type { PaperResult } from "./api/types";
 
 /** Similarity a title-search hit must reach before it may rewrite a DOI. */
@@ -68,6 +70,12 @@ export interface DoiFinding {
   /** Title of the record the old DOI resolved to, for display. */
   resolvedTitle: string;
   plan: DoiFixPlan | null;
+  /** The correct DOI is proved by title, author and year; anything else needs its own tick. */
+  certain?: boolean;
+  /** Why it is not certain, or why nothing is proposed. */
+  note?: string;
+  /** Exactly what the preview shows; the item must still match it when it is applied. */
+  entry?: JournalEntry;
 }
 
 export interface ApplyOutcome {
@@ -81,6 +89,8 @@ export interface ApplyOutcome {
   /** True when the recovered article was already in the library. */
   alreadyPresent: boolean;
   error?: string;
+  /** Set when the item itself was left as it was. */
+  skipped?: string;
 }
 
 // ---------------------------------------------------------------------------
@@ -188,16 +198,6 @@ function safeGetField(item: any, field: string): string {
   }
 }
 
-function safeSetField(item: any, field: string, value: string): boolean {
-  try {
-    item.setField(field, value);
-    return true;
-  } catch (err) {
-    try { Zotero.log("[InstantCite] doi-fixer setField('" + field + "') skipped: " + err); } catch { /* ignore */ }
-    return false;
-  }
-}
-
 /**
  * The item's DOI, from the native field or from an `DOI: ...` line in Extra
  * (where item types without a DOI field keep it).
@@ -212,21 +212,27 @@ export function readItemDoi(item: any): { doi: string; inExtra: boolean } {
   return { doi: fromExtra, inExtra: !!fromExtra };
 }
 
-/** Write the DOI back where it was read from. */
-function writeItemDoi(item: any, value: string, inExtra: boolean): boolean {
-  if (!inExtra) return safeSetField(item, "DOI", value);
+/** The plan as old and new values: DOI, Extra and tags are saved together or not at all. */
+function entryFor(item: any, plan: DoiFixPlan): JournalEntry {
+  const { inExtra } = readItemDoi(item);
+  const oldExtra = String(readValue(item, "extra"));
+  const value = plan.clearDoi ? "" : (plan.newDoi ?? "");
+  let extra = oldExtra;
+  if (inExtra) {
+    extra = (value
+      ? extra.replace(/^\s*DOI:\s*\S+\s*$/im, `DOI: ${value}`)
+      : extra.replace(/^\s*DOI:\s*\S+\s*$\n?/im, "")).trim();
+  }
+  if (!extra.split("\n").includes(plan.extraLine)) extra = extra ? `${extra}\n${plan.extraLine}` : plan.extraLine;
 
-  const extra = safeGetField(item, "extra");
-  const next = value
-    ? extra.replace(/^\s*DOI:\s*\S+\s*$/im, `DOI: ${value}`)
-    : extra.replace(/^\s*DOI:\s*\S+\s*$\n?/im, "");
-  return safeSetField(item, "extra", next.trim());
-}
-
-function appendExtraLine(item: any, line: string) {
-  const extra = safeGetField(item, "extra");
-  if (extra.includes(line)) return;
-  safeSetField(item, "extra", extra ? `${extra}\n${line}` : line);
+  const change = (field: string, old: string, next: string): PlannedChange =>
+    ({ field, old, new: next, source: "Fix DOIs", certain: true });
+  const changes = [change("extra", oldExtra, extra)];
+  if (!inExtra) changes.unshift(change("DOI", String(readValue(item, "DOI")), value));
+  for (const tag of plan.tags) {
+    if (!readValue(item, "tag:" + tag)) changes.push(change("tag:" + tag, "", "1"));
+  }
+  return resolvePlan(planFor(item, changes, { atomic: true }), () => true)!;
 }
 
 /** Any non-trashed item in the user library carrying this DOI. */
@@ -305,20 +311,24 @@ async function resolveSingleDoi(doi: string): Promise<PaperResult | null> {
 }
 
 /** Find the article the item's title describes, so its real DOI can be read off. */
-async function findByTitle(title: string, creators: any[]): Promise<PaperResult | null> {
-  if (title.length < 15) return null;
+async function findByTitle(
+  title: string, creators: any[],
+): Promise<{ match: PaperResult | null; unanswered: boolean }> {
+  let unanswered = false;
+  if (title.length < 15) return { match: null, unanswered };
   const query = title.slice(0, 100).replace(/[^\p{L}\p{N}\s]/gu, " ").replace(/\s+/g, " ").trim();
 
   try {
     const resp = await searchCrossRef({ query, maxResults: 5 });
-    const best = bestTitleMatch(title, resp.results.filter(r => authorsAgree(creators, r.authors)));
-    if (best) return best;
-  } catch { /* try Europe PMC */ }
+    const best = bestTitleMatch(title, resp.results.filter(r => authorsCompatible(creators, r.authors)));
+    if (best) return { match: best, unanswered };
+  } catch (e) { unanswered = !isNotFoundError(e); /* try Europe PMC */ }
   try {
     const resp = await searchEuropePMC({ query, maxResults: 5 });
-    return bestTitleMatch(title, resp.results.filter(r => authorsAgree(creators, r.authors)));
-  } catch { /* nothing found */ }
-  return null;
+    const best = bestTitleMatch(title, resp.results.filter(r => authorsCompatible(creators, r.authors)));
+    if (best) return { match: best, unanswered: false };
+  } catch (e) { unanswered ||= !isNotFoundError(e); }
+  return { match: null, unanswered };
 }
 
 /**
@@ -371,17 +381,27 @@ export async function scanLibraryForDoiIssues(opts: ScanOptions = {}): Promise<D
     if (cancelled()) return findings;
     const record = resolved.get(c.itemId) ?? null;
     const verdict = classifyDoiCheck(c.title, c.doi, record);
-    const titleMatch = await findByTitle(c.title, c.item.getCreators?.() ?? []);
+    const { match: titleMatch, unanswered } = await findByTitle(c.title, c.item.getCreators?.() ?? []);
+    if (cancelled()) return findings;
     const plan = planDoiFix({ verdict, oldDoi: c.doi, resolved: record, titleMatch });
 
     if (plan) {
+      // Clearing a DOI because a search did not answer would rest on nothing.
+      const usable = plan.kind === "repair" || !unanswered;
+      const certain = plan.kind === "repair" && certainMatch(factsOf(c.item), titleMatch!, false, true);
       findings.push({
         itemId: c.itemId,
         title: c.title || "Untitled",
         verdict,
         oldDoi: c.doi,
         resolvedTitle: record?.title ?? "",
-        plan,
+        plan: usable ? plan : null,
+        certain,
+        note: !usable ? "looks wrong, but the search for the right one got no answer. Left untouched, try again later."
+          : certain ? undefined
+          : plan.kind === "repair" ? "author, year, title or journal do not prove that this is the same article"
+          : "the right DOI was not found",
+        ...(usable ? { entry: entryFor(c.item, plan) } : {}),
       });
     }
     searched++;
@@ -418,24 +438,10 @@ export async function scanLibraryForDoiIssues(opts: ScanOptions = {}): Promise<D
  * recovery ran first it would match the source item on the DOI we are trying to
  * move away from and return it instead of creating anything.
  */
-export async function applyDoiFixPlan(item: any, plan: DoiFixPlan): Promise<ApplyOutcome> {
+export async function applyDoiFixPlan(
+  item: any, plan: DoiFixPlan, entry: JournalEntry = entryFor(item, plan), op?: Operation, journal?: Journal,
+): Promise<ApplyOutcome> {
   const title = safeGetField(item, "title").trim() || "Untitled";
-  const { inExtra } = readItemDoi(item);
-
-  // 1. Repair the source item, keeping its key so citations stay linked.
-  writeItemDoi(item, plan.clearDoi ? "" : (plan.newDoi ?? ""), inExtra);
-  appendExtraLine(item, plan.extraLine);
-  for (const tag of plan.tags) {
-    try {
-      item.addTag(tag);
-    } catch (err) {
-      // The DOI was still cleared, so losing the tag means losing the only
-      // marker that this item needs a human look.
-      try { Zotero.log("[InstantCite] doi-fixer: addTag('" + tag + "') failed — " + err); } catch { /* ignore */ }
-    }
-  }
-  await item.saveTx();
-
   const outcome: ApplyOutcome = {
     itemId: item.id,
     title,
@@ -444,6 +450,14 @@ export async function applyDoiFixPlan(item: any, plan: DoiFixPlan): Promise<Appl
     createdTitle: null,
     alreadyPresent: false,
   };
+
+  // 1. Repair the source item, keeping its key so citations stay linked.
+  await saveItemChanges(item, entry, op);
+  const skipped = entry.changes.filter(c => c.status === "skipped");
+  if (skipped.length > 0) {
+    outcome.skipped = (skipped.find(c => !c.message?.startsWith("Another change")) ?? skipped[0]).message;
+    return outcome;
+  }
 
   // 2. Save the article the wrong DOI actually pointed to.
   if (!plan.recoverFrom) return outcome;
@@ -456,45 +470,88 @@ export async function applyDoiFixPlan(item: any, plan: DoiFixPlan): Promise<Appl
       return outcome;
     }
 
-    const created = await addToZotero(plan.recoverFrom, true);
+    ensureActive(op);
+    const created: any = await addToZotero(plan.recoverFrom, true);
     outcome.createdTitle = plan.recoverFrom.title;
+    if (journal) {
+      journal.data.createdItems.push({ key: created.key, title: plan.recoverFrom.title });
+      // The last write holds this too, and reports a failure
+      try { await journal.write(); } catch (e) { Zotero.log("[InstantCite] Journal could not be updated: " + e); }
+    }
 
     // 3. File it alongside the item it was recovered from.
     const collections = (item.getCollections?.() ?? []) as number[];
     if (collections.length > 0) {
+      ensureActive(op);
       for (const collectionID of collections) {
-        try { (created as any).addToCollection(collectionID); } catch { /* ignore */ }
+        try { created.addToCollection(collectionID); } catch { /* ignore */ }
       }
       await created.saveTx();
     }
   } catch (e: any) {
     // The source item's repair is already committed and stands on its own.
-    outcome.error = String(e?.message ?? e);
+    outcome.error = e instanceof OperationCancelled
+      ? (outcome.createdTitle ? "cancelled before it was added to the collections" : "cancelled before the new reference was saved")
+      : String(e?.message ?? e);
   }
 
   return outcome;
 }
 
-/** Apply a set of findings, skipping any whose item has since disappeared. */
-export async function applyDoiFindings(findings: DoiFinding[]): Promise<ApplyOutcome[]> {
-  const outcomes: ApplyOutcome[] = [];
-  for (const finding of findings) {
-    if (!finding.plan) continue;
-    const item = Zotero.Items.get(finding.itemId);
-    if (!item) continue;
-    try {
-      outcomes.push(await applyDoiFixPlan(item, finding.plan));
-    } catch (e: any) {
-      outcomes.push({
-        itemId: finding.itemId,
-        title: finding.title,
-        repaired: finding.plan.clearDoi ? "doi-cleared" : "doi-corrected",
-        newDoi: finding.plan.newDoi,
-        createdTitle: null,
-        alreadyPresent: false,
-        error: String(e?.message ?? e),
-      });
-    }
+/** Apply a set of findings. The original values are on disk before the first save. */
+export async function applyDoiFindings(
+  findings: DoiFinding[], op: Operation, onProgress?: (done: number, total: number) => void,
+): Promise<{ outcomes: ApplyOutcome[]; journal: Journal; cancelled: boolean; journalError?: string }> {
+  const chosen = findings.filter(f => f.plan && f.entry);
+  const journal = new Journal("Fix DOIs", chosen.map(f => f.entry!));
+  ensureActive(op);
+  try {
+    await journal.write();
+  } catch (e: any) {
+    throw new Error("Nothing was changed: the journal with the original values could not be written ("
+      + (e?.message ?? e) + ").");
   }
-  return outcomes;
+
+  const outcomes: ApplyOutcome[] = [];
+  let cancelled = false;
+  for (const finding of chosen) {
+    const plan = finding.plan!;
+    const failed = (more: Partial<ApplyOutcome>) => outcomes.push({
+      itemId: finding.itemId,
+      title: finding.title,
+      repaired: plan.clearDoi ? "doi-cleared" : "doi-corrected",
+      newDoi: plan.newDoi,
+      createdTitle: null,
+      alreadyPresent: false,
+      ...more,
+    });
+    const item = Zotero.Items.get(finding.itemId);
+    try {
+      if (op.cancelled) throw new OperationCancelled();
+      if (!item) {
+        const message = "The item is no longer in the library.";
+        for (const c of finding.entry!.changes) Object.assign(c, { status: "skipped", message });
+        failed({ skipped: message });
+      } else {
+        outcomes.push(await applyDoiFixPlan(item, plan, finding.entry, op, journal));
+      }
+    } catch (e: any) {
+      if (e instanceof OperationCancelled) {
+        cancelled = true;
+        for (const c of finding.entry!.changes) Object.assign(c, { status: "skipped", message: "Cancelled before this item." });
+        failed({ skipped: "Cancelled before this item." });
+      } else {
+        failed({ skipped: "Not saved: " + String(e?.message ?? e) });
+      }
+    }
+    onProgress?.(outcomes.length, chosen.length);
+  }
+  let journalError: string | undefined;
+  try {
+    await journal.write();
+  } catch (e: any) {
+    journalError = String(e?.message ?? e);
+    Zotero.log("[InstantCite] Journal results could not be written: " + e);
+  }
+  return { outcomes, journal, cancelled, journalError };
 }

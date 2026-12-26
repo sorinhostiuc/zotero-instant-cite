@@ -17,6 +17,8 @@ export interface PaperResult {
   title: string;
   authors: Author[];
   year: number;
+  /** Other years the same record carries (online, issued), so none reads as wrong. */
+  altYears?: number[];
   journal?: string;
   journalAbbreviation?: string;
   issn?: string;

@@ -166,7 +166,7 @@ describe("updateSingleItem", () => {
     expect(result[0]).toContain("Identifier mismatch");
   });
 
-  it("replaces a wrong DOI when the title search identifies the real article", async () => {
+  it("only proposes a DOI for a truncated one when neither authors nor year can confirm it", async () => {
     vi.mocked(searchCrossRef).mockResolvedValue({
       source: "CrossRef",
       totalCount: 1,
@@ -194,8 +194,8 @@ describe("updateSingleItem", () => {
     const result = await updateSingleItem(item);
 
     expect(lookupCrossRefDOI).not.toHaveBeenCalled();
-    expect(item.getSavedFields().DOI).toBe("10.3390/medicina62020293");
-    expect(item.getSavedFields().volume).toBe("62");
-    expect(result.join(" ")).toContain("± DOI");
+    expect(item.getSavedFields().DOI).toBe("10.1016/j.pec.2021.");
+    expect(item.getSavedFields().volume).toBeFalsy();
+    expect(result.join(" ")).toContain("10.3390/medicina62020293");
   });
 });

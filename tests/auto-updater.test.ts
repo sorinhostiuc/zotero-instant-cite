@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from "vitest";
 
 // Mock Zotero-dependent modules that auto-updater imports but we don't need for mergePaperFields
-vi.mock("../src/modules/search-orchestrator", () => ({
+vi.mock("../src/modules/search-orchestrator", async (orig) => ({ ...(await orig<any>()),
   orchestrateSearch: vi.fn().mockResolvedValue({ papers: [], totalCount: 0, sourceCounts: {}, searchTimeMs: 0, errors: [] }),
 }));
 

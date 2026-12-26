@@ -10,10 +10,12 @@ import {
   getAutoUpdateMode,
   getSearchDialogWindowSize,
 } from "./preferences";
-import { findAndMergeUpdates, applyAutoUpdates, showPreviewModal } from "./auto-updater";
+import { runSingleUpdate } from "./single-update";
+import { beginOperation, endOperation, isShutDown } from "./lifecycle";
 import { openMergeDialog } from "./dedup-dialog";
 import { getDocumentItemIds, loadDocumentItemIdsFromCitationIO } from "./integration-patch";
 import {
+  bringToForeground,
   clearPersistentDialogWindow,
   getPersistentDialogWindow,
   openFreshDialogWindow,
@@ -36,6 +38,8 @@ interface CitationProps {
 let currentResults: OrchestratedResult | null = null;
 let selectedPapers: Map<string, PaperResult> = new Map();
 let citationPropsMap: Map<string, CitationProps> = new Map();
+/** The items the citation held when it was opened, by occurrence key: the same work may appear several times */
+let originalCitationItems: Map<string, { item: Record<string, any>; index: number }> = new Map();
 let activeFilter: string = "all";
 let localSearchTimer: ReturnType<typeof setTimeout> | null = null;
 let documentItemIdsLoadTimer: ReturnType<typeof setTimeout> | null = null;
@@ -50,6 +54,11 @@ let currentSortDir: "asc" | "desc" = "desc";
 let integrationAcceptCb: ((items: Array<Record<string, any>>) => void) | null = null;
 let integrationCancelCb: (() => void) | null = null;
 let integrationIO: any = null;
+/** The dialog window the active citation belongs to */
+let integrationWindow: Window | null = null;
+/** The citation being sent to Word right now, so a repeated Ctrl+Enter does not send it twice */
+let citingIO: any = null;
+let feedbackTimer: ReturnType<typeof setTimeout> | null = null;
 
 type MainWindowWithOpenDialog = Window & { openDialog: (...args: any[]) => Window };
 type IntegrationCommandWindow = {
@@ -65,12 +74,26 @@ function clearIntegrationState() {
   integrationAcceptCb = null;
   integrationCancelCb = null;
   integrationIO = null;
+  integrationWindow = null;
 }
 
 function cancelActiveIntegration() {
   const cancel = integrationCancelCb;
   clearIntegrationState();
   if (cancel) cancel();
+}
+
+/** Cancel the citation this window belongs to; a window already replaced must not end the next one */
+function cancelIntegrationOf(win: Window) {
+  if (integrationCancelCb && integrationWindow === win) cancelActiveIntegration();
+}
+
+/** Zotero asks before another command discards a citation that is no longer pristine */
+function markCitationChanged() {
+  const win = integrationWindow as any;
+  if (!win) return;
+  win.isPristine = false;
+  if (win._instantCiteCommandWindow) win._instantCiteCommandWindow.isPristine = false;
 }
 
 function clearExistingCitationLoadTimer() {
@@ -86,12 +109,14 @@ function clearDialogTimers() {
     clearTimeout(documentItemIdsLoadTimer);
     documentItemIdsLoadTimer = null;
   }
+  if (localSearchTimer) { clearTimeout(localSearchTimer); localSearchTimer = null; }
+  if (feedbackTimer) { clearTimeout(feedbackTimer); feedbackTimer = null; }
   clearExistingCitationLoadTimer();
 }
 
-function closeDialogWindow(win: Window, options: { cancelIntegration?: boolean } = {}) {
+function closeDialogWindow(win: Window) {
   clearDialogTimers();
-  if (options.cancelIntegration !== false && integrationCancelCb) cancelActiveIntegration();
+  cancelIntegrationOf(win);
   clearPersistentDialogWindow(win);
   clearZoteroIntegrationWindow(win);
   win.close();
@@ -155,7 +180,7 @@ function createIntegrationCommandWindow(win: Window): IntegrationCommandWindow {
     },
     cancel: () => {
       if (!commandWindow.closed) commandWindow.closed = true;
-      if (integrationCancelCb) cancelActiveIntegration();
+      cancelIntegrationOf(win);
       clearDialogTimers();
       clearZoteroIntegrationWindow(commandWindow);
       clearPersistentDialogWindow(win);
@@ -190,6 +215,7 @@ function attachCitationSession(win: Window, existingItems: any[]) {
     currentResults = null;
     selectedPapers = new Map();
     citationPropsMap = new Map();
+    originalCitationItems = new Map();
     activeFilter = "all";
     isFullSearchDone = false;
     resetCitationDialogSurface(doc, { clearResults, updateSourceTabs });
@@ -229,18 +255,75 @@ function resetDialogAfterSuccessfulCitation(win: Window) {
   currentResults = null;
   selectedPapers = new Map();
   citationPropsMap = new Map();
+  originalCitationItems = new Map();
   activeFilter = "all";
   isFullSearchDone = false;
   resetCitationDialogSurface(win.document, { clearResults, updateSourceTabs });
   updateSelectionCount(win.document);
 }
 
-export function prepareSearchDialogForPendingCitation(): boolean {
+/** A citation needs the search window: true when the user would rather keep what is selected there */
+function keepsStandaloneSelection(): boolean {
+  const win = getPersistentDialogWindow();
+  if (!win || !(win as any)._instantCiteInitialized || integrationCancelCb || selectedPapers.size === 0) return false;
+
+  const count = selectedPapers.size + (selectedPapers.size === 1 ? " selected reference" : " selected references");
+  let discard = false;
+  try {
+    bringToForeground(win);
+    const ps = Services.prompt;
+    // Escape and the window X answer with button 1
+    discard = ps.confirmEx(
+      win as any,
+      "InstantCite: " + count,
+      "The search window holds " + count + " not yet added to the document. The citation command needs this window.",
+      ps.BUTTON_POS_0 * ps.BUTTON_TITLE_IS_STRING + ps.BUTTON_POS_1 * ps.BUTTON_TITLE_IS_STRING + ps.BUTTON_POS_1_DEFAULT,
+      "Discard selection and continue", "Keep selection", null as any, null as any, {},
+    ) === 0;
+  } catch (err) {
+    Zotero.log("[InstantCite] Could not ask about the selection, keeping it: " + err);
+  }
+  // The add-on was disabled meanwhile: the question kept the window from closing
+  if (getPersistentDialogWindow() !== win) win.close();
+  else if (!discard) focusAfterCommand(win);
+  return !discard;
+}
+
+/** Zotero brings the document to the front when the command ends, so the search window follows it */
+function focusAfterCommand(win: Window, triesLeft = 50) {
+  if (feedbackTimer) clearTimeout(feedbackTimer);
+  feedbackTimer = setTimeout(() => {
+    feedbackTimer = null;
+    if (win.closed) return;
+    if ((Zotero as any).Integration?.currentDoc && triesLeft > 0) focusAfterCommand(win, triesLeft - 1);
+    else bringToForeground(win);
+  }, 100);
+}
+
+/** "kept" when the command must end, because the user keeps the selection of the open search */
+export function prepareSearchDialogForPendingCitation(): boolean | "kept" {
   const win = getPersistentDialogWindow();
   if (!win) return false;
+  if (keepsStandaloneSelection()) return "kept";
 
-  closeDialogWindow(win, { cancelIntegration: false });
+  closeDialogWindow(win);
   return true;
+}
+
+/** The add-on is being disabled: end an open citation as Cancel does and leave nothing running */
+export function closeDialogForShutdown(): void {
+  fullSearchSeq++;
+  clearDialogTimers();
+  const open = new Set([integrationWindow, getPersistentDialogWindow()]);
+  try {
+    cancelActiveIntegration();
+  } catch (err) {
+    Zotero.log("[InstantCite] Could not cancel the citation at shutdown: " + err);
+  }
+  for (const win of open) {
+    if (!win) continue;
+    try { closeDialogWindow(win); } catch { /* already gone */ }
+  }
 }
 
 /** Open dialog in standalone mode (from Zotero menu / keyboard shortcut) */
@@ -248,8 +331,12 @@ export function openSearchDialog() {
   const mainWindow = Zotero.getMainWindow();
   if (!mainWindow) return;
 
-  // Clear integration state (standalone mode)
-  clearIntegrationState();
+  // A citation is waiting in the dialog: show it, Word would wait forever if it were taken over
+  if (integrationCancelCb && integrationWindow && !integrationWindow.closed) {
+    bringToForeground(integrationWindow);
+    return;
+  }
+  cancelActiveIntegration();
 
   const win = openOrReuseDialogWindow(mainWindow as MainWindowWithOpenDialog, initDialogEvents);
   if ((win as any)._instantCiteInitialized) {
@@ -274,7 +361,18 @@ export function openSearchDialogForCitation(
   onCancel: () => void,
 ) {
   const mainWindow = Zotero.getMainWindow();
-  if (!mainWindow) { onCancel(); return; }
+  if (!mainWindow) throw new Error("no main window");
+
+  const searchWindow = getPersistentDialogWindow();
+  if (keepsStandaloneSelection()) {
+    onCancel();
+    return;
+  }
+  // Disabled while the question was open: the caller shows Zotero's own dialog
+  if (getPersistentDialogWindow() !== searchWindow) throw new Error("the add-on was disabled");
+
+  // Zotero allows one citation at a time, but one must never be left waiting
+  cancelActiveIntegration();
 
   const win = openFreshDialogWindow(mainWindow as MainWindowWithOpenDialog, initDialogEvents);
 
@@ -282,10 +380,32 @@ export function openSearchDialogForCitation(
   integrationIO = io;
   integrationAcceptCb = onAccept;
   integrationCancelCb = onCancel;
+  integrationWindow = win;
 
-  registerZoteroIntegrationWindow(win);
-  (win as any)._instantCiteExistingItems = existingItems;
-  if ((win as any)._instantCiteInitialized) attachCitationSession(win, existingItems);
+  try {
+    registerZoteroIntegrationWindow(win);
+    (win as any)._instantCiteExistingItems = existingItems;
+    cancelWhenClosedBeforeReady(win);
+    if ((win as any)._instantCiteInitialized) attachCitationSession(win, existingItems);
+  } catch (err) {
+    // The caller shows Zotero's own dialog with the same citation, so it is not cancelled here
+    clearIntegrationState();
+    try { closeDialogWindow(win); } catch { /* ignore */ }
+    throw err;
+  }
+}
+
+/** Closed while loading, the window has none of its own handlers yet */
+function cancelWhenClosedBeforeReady(win: Window) {
+  const end = () => {
+    cancelIntegrationOf(win);
+    clearZoteroIntegrationWindow(win);
+  };
+  win.addEventListener("unload", () => {
+    // The blank page also unloads when the dialog page replaces it
+    if (win.location?.toString() === "about:blank") setTimeout(() => { if (win.closed) end(); }, 0);
+    else end();
+  });
 }
 
 function initDialogEvents(win: Window) {
@@ -296,6 +416,7 @@ function initDialogEvents(win: Window) {
   currentResults = null;
   selectedPapers = new Map();
   citationPropsMap = new Map();
+  originalCitationItems = new Map();
   activeFilter = "all";
   isFullSearchDone = false;
   if (localSearchTimer) { clearTimeout(localSearchTimer); localSearchTimer = null; }
@@ -329,7 +450,7 @@ function initDialogEvents(win: Window) {
   // ensure integration callbacks are cleaned up so Zotero doesn't hang.
   win.addEventListener("unload", () => {
     if (win.location?.toString() === "about:blank") return;
-    if (integrationCancelCb) cancelActiveIntegration();
+    cancelIntegrationOf(win);
     clearPersistentDialogWindow(win);
     clearZoteroIntegrationWindow(win);
   });
@@ -384,8 +505,7 @@ function initDialogEvents(win: Window) {
     }
     if (integrationIO && integrationAcceptCb) {
       if (selectedPapers.size === 0) {
-        if (btn) { btn.textContent = "No papers selected!"; btn.style.color = "#d32f2f"; }
-        setTimeout(() => { if (btn) { btn.textContent = "Cite Selected"; btn.style.color = ""; } }, 2000);
+        showNothingSelected(btn);
         return;
       }
       addAndCiteSelected(win, integrationAcceptCb).catch(err => {
@@ -495,6 +615,8 @@ function initDialogEvents(win: Window) {
 
   // Keyboard shortcuts
   win.addEventListener("keydown", (e) => {
+    // Handled by a panel open over the dialog, which may have closed itself already
+    if (e.defaultPrevented || doc.querySelector(".edit-overlay, #instantcite-autoupdate-overlay")) return;
     if (e.key === "Escape") closeDialog();
     if (e.ctrlKey && e.key === "Enter") {
       if ((win as any)._instantCitePendingCitation && (!integrationIO || !integrationAcceptCb)) {
@@ -565,16 +687,22 @@ function loadExistingCitationItems(win: Window, doc: Document, io: any, existing
   header.textContent = "Current citation (" + existingItems.length + " reference" + (existingItems.length > 1 ? "s" : "") + ") \u2014 uncheck to remove:";
   container.appendChild(header);
 
-  for (const citItem of existingItems) {
-    try {
-      const itemId = citItem.id ?? citItem.itemID;
-      if (!itemId) continue;
-      const zoteroItem = Zotero.Items.get(itemId);
-      if (!zoteroItem) {
-        Zotero.log("[InstantCite] Item not found for id=" + itemId);
-        continue;
-      }
+  for (const [index, citItem] of existingItems.entries()) {
+    const itemId = citItem.id ?? citItem.itemID;
+    const zoteroItem = getLibraryItem(itemId);
+    const paperKey = occurrenceKey(zoteroItem ? "zotero:" + itemId : "document:" + index);
+    originalCitationItems.set(paperKey, { item: citItem, index });
+    citationPropsMap.set(paperKey, citationPropsFromItem(citItem));
 
+    // Not in this library (cited by a co-author, or deleted): Zotero keeps it in
+    // the document, so it stays in the citation too.
+    if (!zoteroItem) {
+      Zotero.log("[InstantCite] Reference kept from the document, id=" + itemId);
+      container.appendChild(createDocumentReferenceCard(doc, paperKey, citItem));
+      continue;
+    }
+
+    try {
       const card = doc.createElement("div");
       card.className = "result-card selected existing-item-card";
 
@@ -699,7 +827,6 @@ function loadExistingCitationItems(win: Window, doc: Document, io: any, existing
       card.appendChild(content);
 
       // Pre-select this item — build a complete PaperResult from Zotero data
-      const paperKey = "zotero:" + itemId;
       const journalVal = isBook
         ? ((zoteroItem.getField("publisher") as string) || "")
         : ((zoteroItem.getField("publicationTitle") as string) || "");
@@ -721,7 +848,6 @@ function loadExistingCitationItems(win: Window, doc: Document, io: any, existing
         sources: ["Zotero"],
         _zoteroItemId: itemId,
       } as any;
-      selectedPapers.set(paperKey, fakePaper);
 
       // Wire up AutoUpdate button (needs fakePaper)
       autoUpdateBtn.addEventListener("click", (e) => {
@@ -729,47 +855,157 @@ function loadExistingCitationItems(win: Window, doc: Document, io: any, existing
         handleAutoUpdate(fakePaper, card);
       });
 
-      // Preserve existing citation properties (locator, prefix, suffix)
-      citationPropsMap.set(paperKey, {
-        locator: citItem.locator || "",
-        label: citItem.label || "page",
-        prefix: citItem.prefix || "",
-        suffix: citItem.suffix || "",
-        suppressAuthor: !!(citItem["suppress-author"] || citItem.suppressAuthor),
-      });
-
-      checkbox.addEventListener("click", (e) => {
-        e.stopPropagation();
-        card.classList.toggle("selected", checkbox.checked);
-        if (checkbox.checked) {
-          selectedPapers.set(paperKey, fakePaper);
-        } else {
-          selectedPapers.delete(paperKey);
-        }
-        updateSelectionCount(doc);
-      });
-
-      // Single click on card toggles checkbox (but not on buttons/inputs)
-      card.addEventListener("click", (e) => {
-        const target = e.target as HTMLElement;
-        if (target.tagName === "BUTTON" || target.tagName === "INPUT") return;
-        checkbox.checked = !checkbox.checked;
-        card.classList.toggle("selected", checkbox.checked);
-        if (checkbox.checked) {
-          selectedPapers.set(paperKey, fakePaper);
-        } else {
-          selectedPapers.delete(paperKey);
-        }
-        updateSelectionCount(doc);
-      });
-
+      wireExistingCard(doc, card, checkbox, paperKey, fakePaper);
       container.appendChild(card);
     } catch (err) {
       Zotero.log("[InstantCite] Error loading citation item: " + err);
+      container.appendChild(createDocumentReferenceCard(doc, paperKey, citItem));
     }
   }
 
   updateSelectionCount(doc);
+}
+
+/** The library item with this id, or null when Zotero has none or cannot give it */
+function getLibraryItem(id: unknown): any {
+  if (!id) return null;
+  try {
+    return Zotero.Items.get(id as number) || null;
+  } catch (err) {
+    Zotero.log("[InstantCite] Item " + id + " could not be read: " + err);
+    return null;
+  }
+}
+
+/** The first occurrence keeps the plain key, the following ones get a number */
+function occurrenceKey(base: string): string {
+  let key = base;
+  for (let n = 2; originalCitationItems.has(key); n++) key = base + "#" + n;
+  return key;
+}
+
+function citationPropsFromItem(item: Record<string, any>): CitationProps {
+  return {
+    locator: item.locator || "",
+    label: item.label || "page",
+    prefix: item.prefix || "",
+    suffix: item.suffix || "",
+    suppressAuthor: !!(item["suppress-author"] || item.suppressAuthor),
+  };
+}
+
+/** The original item with only the properties the user changed, so nothing else in it is lost */
+function applyCitationProps(item: Record<string, any>, props: CitationProps): Record<string, any> {
+  const before = citationPropsFromItem(item);
+  const result = { ...item };
+  if (props.locator !== before.locator || props.label !== before.label) {
+    if (props.locator) {
+      result.locator = props.locator;
+      result.label = props.label || "page";
+    } else {
+      delete result.locator;
+      delete result.label;
+    }
+  }
+  for (const name of ["prefix", "suffix"] as const) {
+    if (props[name] === before[name]) continue;
+    if (props[name]) result[name] = props[name];
+    else delete result[name];
+  }
+  if (props.suppressAuthor !== before.suppressAuthor) {
+    delete result.suppressAuthor;
+    delete result["suppress-author"];
+    if (props.suppressAuthor) result["suppress-author"] = true;
+  }
+  return result;
+}
+
+/** What sets apart two citations of the same work; empty when there is nothing */
+function citationPropsSignature(props?: CitationProps): string {
+  if (!props) return "";
+  const parts = [props.locator && props.label + " " + props.locator, props.prefix, props.suffix, props.suppressAuthor];
+  return parts.some(Boolean) ? JSON.stringify(parts) : "";
+}
+
+/** The same for a selected entry, with the properties the panel does not show */
+function occurrenceSignature(key: string): string {
+  const item = originalCitationItems.get(key)?.item ?? {};
+  const hidden = ["author-only", "locator-date", "infix"].map(name => item[name] || "");
+  const shown = citationPropsSignature(citationPropsMap.get(key));
+  return shown || hidden.some(Boolean) ? JSON.stringify([shown, ...hidden]) : "";
+}
+
+/** Checkbox and card clicks of a reference already in the citation; it starts selected */
+function wireExistingCard(
+  doc: Document, card: HTMLElement, checkbox: HTMLInputElement, paperKey: string, paper: PaperResult,
+) {
+  card.dataset.paperKey = paperKey;
+  selectedPapers.set(paperKey, paper);
+  const update = () => {
+    card.classList.toggle("selected", checkbox.checked);
+    if (checkbox.checked) selectedPapers.set(paperKey, paper);
+    else selectedPapers.delete(paperKey);
+    markCitationChanged();
+    updateSelectionCount(doc);
+  };
+  checkbox.addEventListener("click", (e) => {
+    e.stopPropagation();
+    update();
+  });
+  // Single click on card toggles checkbox (but not on buttons/inputs)
+  card.addEventListener("click", (e) => {
+    const target = e.target as HTMLElement;
+    if (target.tagName === "BUTTON" || target.tagName === "INPUT") return;
+    checkbox.checked = !checkbox.checked;
+    update();
+  });
+}
+
+/** Card of a reference that exists only in the document: it can be kept or removed, not edited or imported */
+function createDocumentReferenceCard(doc: Document, paperKey: string, citItem: Record<string, any>): HTMLElement {
+  const data = citItem.itemData ?? citItem.cslItemData ?? {};
+  const authors = (Array.isArray(data.author) ? data.author : [])
+    .map((a: any) => a?.literal || [a?.given, a?.family].filter(Boolean).join(" "))
+    .filter(Boolean) as string[];
+  const year = String(data.issued?.["date-parts"]?.[0]?.[0] ?? data.issued?.raw ?? "");
+  const title = String(data.title || "Reference without details in the document");
+
+  const card = doc.createElement("div");
+  card.className = "result-card selected existing-item-card";
+  const checkbox = doc.createElement("input") as HTMLInputElement;
+  checkbox.type = "checkbox";
+  checkbox.className = "result-checkbox";
+  checkbox.checked = true;
+  card.appendChild(checkbox);
+
+  const content = doc.createElement("div");
+  content.className = "result-content";
+  const addLine = (className: string, text: string) => {
+    const div = doc.createElement("div");
+    div.className = className;
+    div.textContent = text;
+    content.appendChild(div);
+  };
+  addLine("result-title", title);
+  if (authors.length > 0) addLine("result-authors", authors.join(", "));
+  content.appendChild(renderCitationFieldsBlock(doc, [
+    { label: "Date", value: year },
+    { label: "Published in", value: String(data["container-title"] || data.publisher || "") },
+    { label: "DOI", value: String(data.DOI || "") },
+  ]));
+  addLine("result-sources", "Already in citation \u2022 reference from the document, not in your library");
+  card.appendChild(content);
+
+  wireExistingCard(doc, card, checkbox, paperKey, {
+    id: paperKey,
+    title,
+    authors: authors.map(name => ({ name })),
+    year: parseInt(year.match(/\b\d{4}\b/)?.[0] || "0", 10),
+    isOpenAccess: false,
+    sources: [],
+    _documentReference: true,
+  } as any);
+  return card;
 }
 
 // ──────────────────────────────────────────────────────────────────────────
@@ -1882,6 +2118,7 @@ function createSelectHandler(doc: Document) {
     } else {
       selectedPapers.delete(paper.id);
     }
+    markCitationChanged();
     updateSelectionCount(doc);
   };
 }
@@ -2018,10 +2255,16 @@ async function handleAutoUpdate(paper: PaperResult, card: HTMLElement) {
     autoBtn.style.pointerEvents = "";
   };
 
+  // Closing the window is a Cancel: a reply that comes later must not be saved.
+  const op = beginOperation();
+  const cancelOp = () => { op.cancelled = true; };
+  doc.defaultView?.addEventListener?.("unload", cancelOp, { once: true });
+
   // Watchdog — if nothing resolves in 60s, flip button to a visible failure state
   // so the user is never left staring at "Updating..." forever.
   const watchdog = setTimeout(() => {
     Zotero.log("[InstantCite] AutoUpdate watchdog fired (60s elapsed with no result) for: " + paper.title);
+    op.cancelled = true;
     resetBtn("Timed out", "#d32f2f");
   }, 60000);
 
@@ -2030,59 +2273,33 @@ async function handleAutoUpdate(paper: PaperResult, card: HTMLElement) {
     Zotero.log("[InstantCite] AutoUpdate start: " + paper.title +
       " | doi=" + (paper.doi ?? "-") + " pmid=" + (paper.pmid ?? "-") + " isbn=" + (paper.isbn ?? "-"));
 
-    // Use existing Zotero item directly if known (avoids duplicate risk)
-    let zoteroItem;
-    if ((paper as any)._zoteroItemId) {
-      zoteroItem = Zotero.Items.get((paper as any)._zoteroItemId);
-    }
-    if (!zoteroItem) {
-      Zotero.log("[InstantCite] AutoUpdate: saving paper to Zotero first");
-      zoteroItem = await addToZotero(paper, true);
-    }
-
-    Zotero.log("[InstantCite] AutoUpdate: findAndMergeUpdates starting");
-    const t0 = Date.now();
-    const result = await findAndMergeUpdates(paper);
-    Zotero.log("[InstantCite] AutoUpdate: findAndMergeUpdates done in " + (Date.now() - t0) +
-      "ms, diffs=" + result.diffs.length + ", legislative=" + !!result.legislativeMatch);
-
-    if (result.diffs.length === 0 && !result.legislativeMatch) {
+    const mode = getAutoUpdateMode();
+    const done = await runSingleUpdate(paper, doc, mode, op, () => clearTimeout(watchdog));
+    if (autoBtn) autoBtn.title = done.lines.join("\n");
+    if (done.status !== "updated") {
       handledByEarlyReturn = true;
-      resetBtn("No changes", "#888");
+      resetBtn({ none: "No changes", cancelled: "Cancelled", skipped: "Not changed" }[done.status], "#888");
       return;
     }
 
-    const mode = getAutoUpdateMode();
-    Zotero.log("[InstantCite] AutoUpdate: mode=" + mode);
-
-    if (mode === "silent") {
-      applyAutoUpdates(zoteroItem, result, mode);
-      await zoteroItem.saveTx();
-    } else {
-      const accepted = await showPreviewModal(
-        doc, result.diffs, result.legislativeMatch, result.legislativeFields, mode,
-      );
-      if (accepted === null) {
-        handledByEarlyReturn = true;
-        resetBtn("Cancelled", "#888");
-        return;
-      }
-      applyAutoUpdates(zoteroItem, result, mode, accepted);
-      await zoteroItem.saveTx();
-    }
-
-    refreshExistingCard(doc, zoteroItem, card);
-    resetBtn("Updated!", "#388e3c");
-    Zotero.log("[InstantCite] AutoUpdate complete: " + paper.title + " (" + result.diffs.length + " changes)");
+    refreshExistingCard(doc, done.item, card);
+    resetBtn(done.heldBack ? `Updated, ${done.heldBack} held back` : "Updated!", "#388e3c");
+    Zotero.log("[InstantCite] AutoUpdate complete: " + paper.title + " (" + done.applied + " changes, mode=" + mode + ")");
   } catch (err) {
     Zotero.log("[InstantCite] AutoUpdate error: " + err + " | stack: " + ((err as any)?.stack ?? "-"));
     try {
       const leftover = doc.getElementById("instantcite-autoupdate-overlay");
       if (leftover) leftover.remove();
     } catch { /* ignore */ }
-    resetBtn("Update failed", "#d32f2f");
+    if (isShutDown()) return;
+    if (!op.cancelled) {
+      resetBtn("Update failed", "#d32f2f");
+      if (autoBtn) autoBtn.title = String((err as any)?.message ?? err);
+    }
   } finally {
     clearTimeout(watchdog);
+    endOperation(op);
+    doc.defaultView?.removeEventListener?.("unload", cancelOp);
     // Final safety: if no branch above reset the button, reset it now so the UI
     // is never stuck at "Updating...".
     if (autoBtn && autoBtn.textContent === "Updating..." && !handledByEarlyReturn) {
@@ -2123,6 +2340,7 @@ async function addSelectedToLibrary(doc: Document): Promise<number> {
   let failed = 0;
   for (const paper of selectedPapers.values()) {
     if ((paper as any)._zoteroItemId) continue; // Already in library
+    if ((paper as any)._documentReference) continue; // Belongs to the document, never imported
     try {
       await addToZotero(paper);
     } catch (err) {
@@ -2159,9 +2377,10 @@ function handleMergeSelected(win: Window, doc: Document) {
   for (const [key, paper] of selectedPapers.entries()) {
     const id = (paper as any)._zoteroItemId;
     if (!id) continue;
-    const item = Zotero.Items.get(id);
+    const item = getLibraryItem(id);
     if (item) {
-      items.push(item);
+      // Several occurrences of one work are a single item to merge
+      if (!items.some(other => other.id === item.id)) items.push(item);
       paperKeysToRemove.push(key);
     }
   }
@@ -2175,17 +2394,28 @@ function handleMergeSelected(win: Window, doc: Document) {
     items,
     onMerged: (master) => {
       Zotero.log("[InstantCite] Merge succeeded, master id=" + master.id);
-      // Drop the merged items from selection (secondaries are trashed). While
-      // citing, one entry stays and points to the master, so the reference is
-      // not lost from the citation.
-      const keep = integrationIO
-        ? paperKeysToRemove.find(key => (selectedPapers.get(key) as any)?._zoteroItemId === master.id)
-          ?? paperKeysToRemove[0]
-        : null;
-      for (const key of paperKeysToRemove) {
-        if (key === keep) (selectedPapers.get(key) as any)._zoteroItemId = master.id;
-        else selectedPapers.delete(key);
+      // Outside a citation the merged items leave the selection (secondaries are
+      // trashed). While citing, all of them point to the master, and only an
+      // entry that would now repeat another one goes. References the citation
+      // already held come first, so that none loses its position.
+      const isMaster = (key: string) => (selectedPapers.get(key) as any)?._zoteroItemId === master.id;
+      const rank = (key: string) => (originalCitationItems.has(key) ? 0 : 2) + (isMaster(key) ? 0 : 1);
+      const entries = paperKeysToRemove
+        .filter(key => selectedPapers.has(key))
+        .map(key => ({ key, rank: rank(key), signature: occurrenceSignature(key), work: (selectedPapers.get(key) as any)._zoteroItemId }))
+        .sort((x, y) => x.rank - y.rank);
+      const kept = new Set<string>();
+      // A plain entry next to others of its own work was cited on purpose
+      const citedAgain = (work: number) => entries.filter(e => e.work === work && e.rank < 2).length > 1;
+      for (const { key, rank, signature, work } of entries) {
+        (selectedPapers.get(key) as any)._zoteroItemId = master.id;
+        // Rank 0: the master as the citation already had it, never a result of the merge
+        const repeats = rank > 0 && kept.size > 0 && (kept.has(signature) || (!signature && !(rank < 2 && citedAgain(work))));
+        if (!integrationIO || repeats) selectedPapers.delete(key);
+        else kept.add(signature);
       }
+      markCitationChanged();
+      syncExistingCards(doc);
       updateSelectionCount(doc);
       // Re-run the current search so the results list reflects the new state
       // (master appears once, secondaries gone from local search results).
@@ -2197,7 +2427,33 @@ function handleMergeSelected(win: Window, doc: Document) {
   });
 }
 
+function showNothingSelected(btn: HTMLElement | null) {
+  if (!btn) return;
+  btn.textContent = "No papers selected!";
+  btn.style.color = "#d32f2f";
+  if (feedbackTimer) clearTimeout(feedbackTimer);
+  feedbackTimer = setTimeout(() => {
+    feedbackTimer = null;
+    btn.textContent = originalCitationItems.size > 0 ? "Update Citation" : "Cite Selected";
+    btn.style.color = "";
+  }, 2000);
+}
+
 async function addAndCiteSelected(
+  win: Window,
+  acceptCitation: (items: Array<Record<string, any>>) => void,
+) {
+  const session = integrationIO;
+  if (session && citingIO === session) return;
+  citingIO = session;
+  try {
+    await citeSelected(win, acceptCitation);
+  } finally {
+    if (citingIO === session) citingIO = null;
+  }
+}
+
+async function citeSelected(
   win: Window,
   acceptCitation: (items: Array<Record<string, any>>) => void,
 ) {
@@ -2213,10 +2469,12 @@ async function addAndCiteSelected(
 
   if (selectedPapers.size === 0) {
     Zotero.log("[InstantCite] addAndCiteSelected: no papers selected, nothing to cite");
-    if (citeBtn) { citeBtn.textContent = "No papers selected!"; citeBtn.style.color = "#d32f2f"; }
-    setTimeout(() => { if (citeBtn) { citeBtn.textContent = "Cite Selected"; citeBtn.style.color = ""; } }, 2000);
+    showNothingSelected(citeBtn);
     return;
   }
+
+  const session = integrationIO;
+  if (feedbackTimer) { clearTimeout(feedbackTimer); feedbackTimer = null; }
 
   // Visual feedback + block double-clicks
   if (citeBtn) {
@@ -2225,14 +2483,29 @@ async function addAndCiteSelected(
   }
 
   Zotero.log("[InstantCite] Citing " + selectedPapers.size + " selected papers");
-  const citationItems: Array<Record<string, any>> = [];
+  const existing: Array<{ index: number; item: Record<string, any> }> = [];
+  const added: Array<{ signature: string; item: Record<string, any> }> = [];
   let failed = 0;
 
   for (const [key, paper] of selectedPapers.entries()) {
     const props = citationPropsMap.get(key);
-    let itemId: number;
+    const original = originalCitationItems.get(key);
 
-    // If it's already a Zotero item (from existing citation), use its ID directly
+    // Already in the citation: it goes back as it was, with the user's changes only
+    if (original) {
+      let item = props ? applyCitationProps(original.item, props) : { ...original.item };
+      const libraryId = (paper as any)._zoteroItemId;
+      if (libraryId && item.id == null) item.id = item.itemID;
+      if (libraryId && String(libraryId) !== String(item.id ?? item.itemID)) {
+        // Merged into another item meanwhile: the stored data describes the old one
+        item = { ...item, id: libraryId };
+        for (const name of ["itemID", "uris", "uri", "itemData"]) delete item[name];
+      }
+      existing.push({ index: original.index, item });
+      continue;
+    }
+
+    let itemId: number;
     if ((paper as any)._zoteroItemId) {
       itemId = (paper as any)._zoteroItemId;
       Zotero.log("[InstantCite] Existing item: " + key + " → id=" + itemId);
@@ -2246,35 +2519,33 @@ async function addAndCiteSelected(
         failed++;
         continue;
       }
+      if (integrationIO !== session) break; // Cancelled meanwhile: add no more papers
     }
-
-    const citItem: Record<string, any> = { id: itemId };
-    if (props) {
-      if (props.locator) {
-        citItem.locator = props.locator;
-        citItem.label = props.label || "page";
-      }
-      if (props.prefix) citItem.prefix = props.prefix;
-      if (props.suffix) citItem.suffix = props.suffix;
-      if (props.suppressAuthor) citItem["suppress-author"] = true;
-    }
-    citationItems.push(citItem);
+    added.push({
+      signature: citationPropsSignature(props),
+      item: props ? applyCitationProps({ id: itemId }, props) : { id: itemId },
+    });
   }
 
-  Zotero.log("[InstantCite] Citation items before dedup: " + citationItems.length + " ids: " + citationItems.map(i => i.id).join(","));
+  // What the citation already held keeps its order, new papers follow
+  existing.sort((a, b) => a.index - b.index);
+  const uniqueItems = existing.map(e => e.item);
 
-  // Deduplicate by Zotero item ID (same paper can appear as zotero:X and pubmed:Y)
-  const seen = new Set<number>();
-  const uniqueItems = citationItems.filter(item => {
-    if (seen.has(item.id)) return false;
-    seen.add(item.id);
-    return true;
+  // The same paper can be chosen from two sources, or be in the citation already:
+  // it counts once, unless the user gave the new one its own locator or prefix.
+  const sameItem = (a: Record<string, any>, b: Record<string, any>) => String(a.id) === String(b.id);
+  added.forEach(({ signature, item }, i) => {
+    const repeated = signature
+      ? added.slice(0, i).some(o => o.signature === signature && sameItem(o.item, item))
+      : uniqueItems.some(o => sameItem(o, item)) || added.slice(i + 1).some(o => o.signature && sameItem(o.item, item));
+    if (!repeated) uniqueItems.push(item);
   });
 
-  Zotero.log("[InstantCite] Citation items after dedup: " + uniqueItems.length + " ids: " + uniqueItems.map(i => i.id).join(","));
+  Zotero.log("[InstantCite] Citation items: " + uniqueItems.length + " ids: " + uniqueItems.map(i => i.id).join(","));
 
   // Re-check integration state hasn't been cancelled during async addToZotero calls
-  if (!integrationIO || !integrationAcceptCb) {
+  // and that no other citation has taken its place
+  if (integrationIO !== session || !integrationAcceptCb) {
     Zotero.log("[InstantCite] WARNING: integration state cleared during async cite! Citation may not be inserted.");
     if (citeBtn) { citeBtn.textContent = "Integration lost"; citeBtn.style.color = "#d32f2f"; citeBtn.style.pointerEvents = ""; }
     return;
@@ -2287,18 +2558,26 @@ async function addAndCiteSelected(
   }
 
   if (uniqueItems.length > 0) {
-    try {
-      acceptCitation(uniqueItems);
-      Zotero.log("[InstantCite] acceptCitation completed successfully");
-    } catch (err) {
-      Zotero.log("[InstantCite] acceptCitation threw: " + err);
-    }
+    // When Zotero does not take it, the error reaches the button as "Retry" and the citation stays open
+    acceptCitation(uniqueItems);
+    Zotero.log("[InstantCite] acceptCitation completed successfully");
+    clearIntegrationState();
   } else {
     Zotero.log("[InstantCite] No unique items to cite after dedup");
   }
 
-  clearIntegrationState();
-  closeDialogWindow(win, { cancelIntegration: false });
+  closeDialogWindow(win);
+}
+
+/** Bring the cards of the current citation in line with the selection */
+function syncExistingCards(doc: Document) {
+  doc.querySelectorAll(".existing-item-card").forEach((el) => {
+    const card = el as HTMLElement;
+    const checkbox = card.querySelector(".result-checkbox") as HTMLInputElement | null;
+    const selected = selectedPapers.has(card.dataset.paperKey ?? "");
+    if (checkbox) checkbox.checked = selected;
+    card.classList.toggle("selected", selected);
+  });
 }
 
 function updateSelectionCount(doc: Document) {
@@ -2321,7 +2600,7 @@ function updateSelectionCount(doc: Document) {
   const mergeBtn = doc.getElementById("merge-btn") as HTMLButtonElement | null;
   if (mergeBtn) {
     const localCount = countLocalSelected();
-    if (localCount >= 2 && localCount === selectedPapers.size) {
+    if (localCount >= 2) {
       mergeBtn.style.display = "";
       mergeBtn.textContent = "Merge " + localCount;
     } else {
@@ -2330,12 +2609,15 @@ function updateSelectionCount(doc: Document) {
   }
 }
 
+/** Selected library items, a work cited several times counted once; 0 when anything else is selected */
 function countLocalSelected(): number {
-  let n = 0;
+  const ids = new Set<string>();
   for (const paper of selectedPapers.values()) {
-    if ((paper as any)._zoteroItemId) n++;
+    const id = (paper as any)._zoteroItemId;
+    if (!id) return 0;
+    ids.add(String(id));
   }
-  return n;
+  return ids.size;
 }
 
 
@@ -2386,6 +2668,8 @@ function renderCitationDetailsPanel(doc: Document) {
     const props = getCitationProps(key);
     const row = doc.createElement("div");
     row.className = "citation-detail-row";
+    row.addEventListener("input", markCitationChanged);
+    row.addEventListener("change", markCitationChanged);
 
     // Paper title (truncated)
     const titleSpan = doc.createElement("span");
@@ -2415,7 +2699,10 @@ function renderCitationDetailsPanel(doc: Document) {
     locTypeField.className = "citation-detail-field";
     const locSelect = doc.createElement("select");
     locSelect.className = "citation-detail-select";
-    for (const opt of LOCATOR_LABELS) {
+    const labels = LOCATOR_LABELS.some(opt => opt.value === props.label)
+      ? LOCATOR_LABELS
+      : [{ value: props.label, label: props.label }, ...LOCATOR_LABELS]; // Set elsewhere, shown as it is
+    for (const opt of labels) {
       const option = doc.createElement("option");
       option.value = opt.value;
       option.textContent = opt.label;

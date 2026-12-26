@@ -3,14 +3,43 @@
 
 import { openSearchDialogForCitation, prepareSearchDialogForPendingCitation } from "./search-dialog";
 import { isInterceptCitations } from "./preferences";
+import { config } from "../../package.json";
 import { extractCitationItemIds, extractDocumentItemIds } from "./utils/document-priority";
 
-let originalDisplayDialog: Function | null = null;
-let originalAddCitation: Function | null = null;
+type Patch = { addonID: string; owner: any; name: string; wrapper: Function; active: boolean; original: Function };
+let patches: Patch[] = [];
 let patchActive = false;
+let overlayTimer: ReturnType<typeof setTimeout> | null = null;
 
 // Guards against rapid re-entry into addCitation (Word integration can fire duplicate calls)
 let addCitationInProgress = false;
+
+/**
+ * Replace a Zotero function. Another add-on may wrap ours later and keep calling
+ * it, so once inactive it only passes the call through.
+ */
+function installPatch(owner: any, name: string, handler: (this: any, original: Function, args: any[]) => any) {
+  let original = owner[name];
+  // A wrapper of ours from a previous load is replaced, not stacked. The
+  // WordCraft edition shares this code, so the add-on id tells whose it is.
+  while (original._instantCitePatch?.addonID === config.addonID) {
+    original._instantCitePatch.active = false;
+    original = original._instantCitePatch.original;
+  }
+  const wrapper = function (this: any, ...args: any[]) {
+    return patch.active ? handler.call(this, original, args) : original.apply(this, args);
+  };
+  const patch: Patch = { addonID: config.addonID, owner, name, wrapper, active: true, original };
+  (wrapper as any)._instantCitePatch = patch;
+  owner[name] = wrapper;
+  patches.push(patch);
+}
+
+/** Zotero 7 passes no window type, so there the two citation dialogs are known by their address */
+function isCitationDialog(url: unknown, windowType: unknown): boolean {
+  if (windowType !== undefined) return windowType === "citation";
+  return /\/integration\/(quickFormat|addCitationDialog)\.xhtml$/.test(String(url));
+}
 
 async function citeAndUpdateDocument(session: any, field: any) {
   const citations = await session.cite(field);
@@ -18,7 +47,7 @@ async function citeAndUpdateDocument(session: any, field: any) {
 
   if (session.data?.prefs?.delayCitationUpdates) {
     for (const citation of citations) {
-      await session.writeDelayedCitation(citation.field, citation);
+      await session.writeDelayedCitation(citation.field ?? citation._field /* Zotero 7 */, citation);
     }
     return;
   }
@@ -100,15 +129,9 @@ export function patchCitationDialog() {
   }
 
   // Patch 1: Intercept displayDialog to show InstantCite instead of native citation dialog
-  originalDisplayDialog = integration.displayDialog;
-
-  integration.displayDialog = async function (
-    url: string,
-    mode: string,
-    io: any,
-    windowType: string,
-  ) {
-    if (windowType === "citation" && isInterceptCitations()) {
+  installPatch(integration, "displayDialog", async function (original, args) {
+    const [url, mode, io, windowType] = args;
+    if (isCitationDialog(url, windowType) && isInterceptCitations()) {
       Zotero.log("[InstantCite] Intercepting citation dialog, mode=" + mode);
       try {
         // Merge the items of the citation being inserted/edited into the set.
@@ -120,11 +143,11 @@ export function patchCitationDialog() {
         return await showInstantCiteForCitation(io);
       } catch (err) {
         Zotero.log("[InstantCite] Error in citation intercept: " + err);
-        return originalDisplayDialog!.apply(this, arguments);
+        return original.apply(this, args);
       }
     }
-    return originalDisplayDialog!.apply(this, arguments);
-  };
+    return original.apply(this, args);
+  });
 
   // Patch 2: Make addCitation auto-edit when cursor is in existing citation field
   // Without this, Zotero shows "Replace this Zotero field?" prompt instead of editing
@@ -149,28 +172,28 @@ function patchAddCitationAutoEdit() {
       return;
     }
 
-    originalAddCitation = InterfaceProto.addCitation;
-
-    InterfaceProto.addCitation = async function () {
+    installPatch(InterfaceProto, "addCitation", async function (original, args) {
       if (!isInterceptCitations()) {
-        return originalAddCitation!.apply(this, arguments);
+        return original.apply(this, args);
       }
 
       // Guard: prevent re-entry while the current Word integration command is active.
       if (addCitationInProgress) {
         Zotero.log("[InstantCite] addCitation blocked: already in progress");
+        (Zotero as any).Integration.currentWindow?.focus?.();
         return;
       }
-      prepareSearchDialogForPendingCitation();
       addCitationInProgress = true;
-      // Reset per-document state so the search dialog does not show stale
-      // "already cited" badges left over from a previous document/session.
-      resetDocumentItemIds();
 
       try {
+        if (prepareSearchDialogForPendingCitation() === "kept") return;
+        // Reset per-document state so the search dialog does not show stale
+        // "already cited" badges left over from a previous document/session.
+        resetDocumentItemIds();
+
         if (typeof this._session?.init !== "function") {
           Zotero.log("[InstantCite] addCitation fallback: session.init not available");
-          return originalAddCitation!.apply(this, arguments);
+          return await original.apply(this, args);
         }
 
         await this._session.init(false, false);
@@ -195,18 +218,18 @@ function patchAddCitationAutoEdit() {
           Zotero.log("[InstantCite] cursorInField failed, adding new citation: " + err);
         }
         if (!docField) {
-          return citeAndUpdateDocument(this._session, null);
+          return await citeAndUpdateDocument(this._session, null);
         }
 
         // Cursor in an existing field: edit via cite(docField). Do not fall back
         // to original addCitation here, because that can add/replace instead of
         // editing the selected citation.
         Zotero.log("[InstantCite] Cursor in existing field, auto-editing instead of replacing");
-        return citeAndUpdateDocument(this._session, docField);
+        return await citeAndUpdateDocument(this._session, docField);
       } finally {
         addCitationInProgress = false;
       }
-    };
+    });
 
     Zotero.log("[InstantCite] addCitation auto-edit patch installed");
   } catch (err) {
@@ -217,25 +240,20 @@ function patchAddCitationAutoEdit() {
 export function unpatchCitationDialog() {
   if (!patchActive) return;
 
-  if (originalDisplayDialog) {
-    (Zotero as any).Integration.displayDialog = originalDisplayDialog;
-    originalDisplayDialog = null;
+  for (const patch of patches) {
+    patch.active = false;
+    // Wrapped by another add-on meanwhile: its function stays in place
+    if (patch.owner[patch.name] === patch.wrapper) patch.owner[patch.name] = patch.original;
   }
+  patches = [];
 
-  if (originalAddCitation) {
-    const InterfaceProto = (Zotero as any).Integration?.Interface?.prototype;
-    if (InterfaceProto) {
-      InterfaceProto.addCitation = originalAddCitation;
-    }
-    originalAddCitation = null;
-  }
-
+  if (overlayTimer) { clearTimeout(overlayTimer); overlayTimer = null; }
   addCitationInProgress = false;
   patchActive = false;
 }
 
 async function showInstantCiteForCitation(io: any): Promise<void> {
-  return new Promise<void>((resolve) => {
+  return new Promise<void>((resolve, reject) => {
     // No time limit: closing the dialog in any way cancels the citation, and a
     // timer would throw away a citation that takes long to put together.
     let settled = false;
@@ -254,12 +272,16 @@ async function showInstantCiteForCitation(io: any): Promise<void> {
         return;
       }
       Zotero.log("[InstantCite] acceptCitation: " + citationItems.length + " items, ids=" + citationItems.map(i => i.id).join(","));
+      const before = io.citation.citationItems;
       try {
         io.citation.citationItems = citationItems;
         if (typeof io.accept === "function") io.accept();
-      } finally {
-        finish();
+      } catch (err) {
+        // Not taken: the citation stays open, for a retry or a cancel
+        io.citation.citationItems = before;
+        throw err;
       }
+      finish();
     };
 
     // Called when dialog closes without accepting (cancel/close/escape)
@@ -267,13 +289,24 @@ async function showInstantCiteForCitation(io: any): Promise<void> {
       if (!settled) {
         Zotero.log("[InstantCite] cancelCitation called");
         try {
-          if (typeof io.cancel === "function") io.cancel();
-        } finally {
-          finish();
+          if (typeof io.cancel === "function") {
+            io.cancel();
+          } else {
+            // Zotero 7, as its own dialog does: an empty list means "cancelled",
+            // and a citation that was already in the document is left as it is
+            io.citation.citationItems = [];
+            io.accept();
+          }
+        } catch (err) {
+          Zotero.log("[InstantCite] Cancelling the citation failed: " + err);
         }
+        finish();
+        if (!patchActive) return;
         // Force-close green progress bar overlay
         try {
-          setTimeout(() => {
+          if (overlayTimer) clearTimeout(overlayTimer);
+          overlayTimer = setTimeout(() => {
+            overlayTimer = null;
             try {
               (Zotero as any).hideZoteroPaneOverlays?.();
             } catch { /* ignore */ }
@@ -294,7 +327,8 @@ async function showInstantCiteForCitation(io: any): Promise<void> {
       openSearchDialogForCitation(io, existingItems, acceptCitation, cancelCitation);
     } catch (err) {
       Zotero.log("[InstantCite] Could not open the citation dialog: " + err);
-      cancelCitation();
+      settled = true;
+      reject(err); // Zotero's own dialog takes over, with the citation as it was
     }
   });
 }

@@ -72,3 +72,8 @@ describe("document priority", () => {
     expect([...extractCitationItemIds([{ id: 7 }, { itemID: "8" }, { id: "x" }])]).toEqual([7, 8]);
   });
 });
+
+it("does not take a reference embedded in the document for a library item", async () => {
+  const { extractDocumentItemIds } = await import("../src/modules/utils/document-priority");
+  expect([...extractDocumentItemIds({ "12AB/x9": [{}], "7": [{}] })]).toEqual([7]);
+});

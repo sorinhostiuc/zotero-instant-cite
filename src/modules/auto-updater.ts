@@ -9,10 +9,14 @@
  */
 
 import type { PaperResult, SearchOptions } from "./api/types";
-import { orchestrateSearch } from "./search-orchestrator";
+import { EXTERNAL_SOURCES, orchestrateSearch } from "./search-orchestrator";
 import { normalizeForSearch } from "./utils/text-normalizer";
 import { titleSimilarity } from "./utils/deduplicator";
-import { authorsAgree, isWellFormedDoi, sameDoi, titlesAgree } from "./utils/doi";
+import { isWellFormedDoi, sameDoi, titleConflict, titlesAgree } from "./utils/doi";
+import {
+  certainMatch, contradicts, expandPages, factsOf, isNotFoundError, mergeAuthorCreators,
+  authorsCompatible, coversPages, samePerson, spliceAuthors, titleMatchIsSameWork, type Lookup, type WorkFacts,
+} from "./utils/match";
 import {
   isLegislativeReference,
   parseLegislativeReference,
@@ -20,7 +24,11 @@ import {
 } from "./utils/legislative-detector";
 import type { LegislativeMatch, LegislativeFields } from "./utils/legislative-detector";
 import { addToZotero, isCorporateAuthor, parseAuthorName } from "./zotero-bridge";
-import { fixItemCreators, isAuthor } from "./creator-fixer";
+import { isAuthor } from "./creator-fixer";
+import type { ItemPlan } from "./change-journal";
+import { beginOperation, endOperation, isShutDown, trackWindow } from "./lifecycle";
+import { openReview } from "./review-dialog";
+import { describe, loadPending, planUpdate, savePending, type PendingRun } from "./update-plan";
 import { getAutoUpdateMode, getAutoUpdateSortOrder } from "./preferences";
 import { lookupCrossRefDOI, searchCrossRef } from "./api/crossref";
 import { searchEuropePMC } from "./api/europepmc";
@@ -37,6 +45,8 @@ export interface FieldDiff {
   oldValue: string;
   newValue: string;
   isNew: boolean; // true if old was empty
+  /** From a record not surely the same work: applied only once the user accepts it. */
+  uncertain?: boolean;
 }
 
 export interface AutoUpdateResult {
@@ -263,7 +273,10 @@ function isBetterAbstract(candidate: string | undefined, current: string | undef
 /**
  * Search all APIs for the given paper, merge best fields, detect legislative refs.
  */
-export async function findAndMergeUpdates(paper: PaperResult): Promise<AutoUpdateResult> {
+/** `own` is the library item: a search card may already hold values of the record it is compared with. */
+export async function findAndMergeUpdates(
+  paper: PaperResult, own: WorkFacts = factsOfPaper(paper),
+): Promise<AutoUpdateResult> {
   const matches: PaperResult[] = [];
 
   // Search by direct identifiers first
@@ -272,7 +285,8 @@ export async function findAndMergeUpdates(paper: PaperResult): Promise<AutoUpdat
   if (paper.pmid) queries.push(paper.pmid);
   if (paper.isbn) queries.push(paper.isbn);
   // Fall back to title search
-  if (queries.length === 0 && paper.title) {
+  const byTitle = queries.length === 0;
+  if (byTitle && paper.title) {
     queries.push(normalizeForSearch(paper.title));
   }
 
@@ -281,6 +295,9 @@ export async function findAndMergeUpdates(paper: PaperResult): Promise<AutoUpdat
       const result = await orchestrateSearch({
         query,
         maxResults: 20,
+        // The library's row with the same identifier would absorb the online
+        // record and hide that its authors or year are other ones.
+        ...(byTitle ? {} : { sources: [...EXTERNAL_SOURCES] }),
       });
       for (const p of result.papers) {
         if (isLikelyMatch(paper, p)) {
@@ -296,9 +313,14 @@ export async function findAndMergeUpdates(paper: PaperResult): Promise<AutoUpdat
   // earlier ones already improved, so a poorer record never replaces a better one.
   const allDiffs = new Map<string, FieldDiff>();
   const mergedPaper: PaperResult = { ...paper };
-  for (const match of matches) {
+  // Certain records first, so that an uncertain one only proposes what they left open.
+  const ranked = matches.map(match => ({ match, uncertain: !isCertainMatch(own, match) }))
+    .sort((a, b) => Number(a.uncertain) - Number(b.uncertain));
+  for (const { match, uncertain } of ranked) {
     for (const diff of mergePaperFields(mergedPaper, match)) {
       const first = allDiffs.get(diff.field);
+      if (uncertain && first && !first.uncertain) continue;
+      if (uncertain) diff.uncertain = true;
       allDiffs.set(diff.field, first
         ? { ...diff, oldValue: first.oldValue, isNew: first.isNew }
         : diff);
@@ -338,11 +360,32 @@ function isLikelyMatch(paper: PaperResult, candidate: PaperResult): boolean {
   if (paper.isbn && candidate.isbn && paper.isbn === candidate.isbn) {
     return true;
   }
-  // Match by title similarity
-  if (paper.title && candidate.title && titleSimilarity(paper.title, candidate.title) > 0.90) {
-    return true;
-  }
-  return false;
+  // Match by title similarity, only when nothing else says it is another work
+  return !!paper.title && !!candidate.title && titleSimilarity(paper.title, candidate.title) > 0.90
+    && titleMatchIsSameWork(factsOfPaper(paper), candidate);
+}
+
+function factsOfPaper(paper: PaperResult): WorkFacts {
+  return {
+    title: paper.title,
+    creators: paper.authors,
+    year: paper.year,
+    container: paper.journal,
+    doi: paper.doi,
+    pmid: paper.pmid,
+    isbn: paper.isbn,
+    volume: paper.volume,
+    pages: paper.pages,
+    preprint: paper.itemType === "preprint",
+  };
+}
+
+function isCertainMatch(own: WorkFacts, match: PaperResult): boolean {
+  // Merged with a library row: whose authors and year these are is unknown.
+  if (match.sources?.includes("Zotero") && match.sources.length > 1) return false;
+  const byIdentifier = sameDoi(own.doi, match.doi)
+    || (!!own.pmid && own.pmid === match.pmid) || (!!own.isbn && own.isbn === match.isbn);
+  return certainMatch(own, match, byIdentifier);
 }
 
 function applyDiffToPaper(paper: PaperResult, diff: FieldDiff): void {
@@ -420,11 +463,10 @@ export function applyAutoUpdates(
   const needsReview: FieldDiff[] = [];
 
   for (const diff of result.diffs) {
-    const shouldApply =
-      mode === "silent" ||
-      (acceptedFields
-        ? acceptedFields.has(diff.field)
-        : (mode === "hybrid" && diff.isNew));
+    // Accepted fields have been seen; anything automatic leaves uncertain ones out.
+    const shouldApply = acceptedFields && mode !== "silent"
+      ? acceptedFields.has(diff.field)
+      : !diff.uncertain && (mode === "silent" || (mode === "hybrid" && diff.isNew));
 
     if (shouldApply) {
       // A field this item type lacks must not stop the remaining ones.
@@ -447,19 +489,6 @@ export function applyAutoUpdates(
     applyLegislativeFormatting(zoteroItem, result.legislativeFields);
   }
 
-  // Always fix creators (corporate detection, name inversions) — independent of diffs
-  const creatorFixes = fixItemCreators(zoteroItem);
-  if (creatorFixes.length > 0) {
-    for (const fix of creatorFixes) {
-      needsReview.push({
-        field: "creators",
-        oldValue: "",
-        newValue: fix,
-        isNew: false,
-      });
-    }
-  }
-
   return needsReview;
 }
 
@@ -473,7 +502,10 @@ function applyDiffToItem(
       item.setField("title", diff.newValue);
       break;
     case "year":
-      item.setField("date", diff.newValue);
+      // A date that already has a year may be a full date: never cut it down.
+      if (!/\d{4}/.test((item.getField("date") as string) || "")) {
+        item.setField("date", diff.newValue);
+      }
       break;
     case "journal": {
       const itemType = item.itemTypeID === Zotero.ItemTypes.getID("book")
@@ -482,7 +514,8 @@ function applyDiffToItem(
       break;
     }
     case "doi":
-      item.setField("DOI", diff.newValue);
+      // Never swap a DOI the item already has.
+      if (!(item.getField("DOI") as string)?.trim()) item.setField("DOI", diff.newValue);
       break;
     case "abstract":
       item.setField("abstractNote", diff.newValue);
@@ -509,37 +542,35 @@ function applyDiffToItem(
       break;
     }
     case "authors": {
-      // Clear existing creators and set new ones
-      const others = item.getCreators().filter((c: any) => !isAuthor(c));
-      const numCreators = item.getCreators().length;
-      for (let i = numCreators - 1; i >= 0; i--) {
-        item.removeCreator(i);
-      }
-      for (const author of mergedPaper.authors) {
-        const idx = item.getCreators().length;
+      const all: any[] = item.getCreators();
+      const own = all.filter(isAuthor);
+      const source: any[] = mergedPaper.authors.map(author => {
         if (author.lastName && !author.isCorporate) {
-          item.setCreator(idx, {
-            firstName: author.firstName || "",
-            lastName: author.lastName,
-            creatorType: "author",
-          });
-        } else if (author.isCorporate || isCorporateAuthor(author.name)) {
-          item.setCreator(idx, {
-            lastName: author.name,
-            creatorType: "author",
-            fieldMode: 1,
-          } as any);
-        } else {
-          const { lastName, firstName } = parseAuthorName(author.name);
-          item.setCreator(idx, {
-            firstName,
-            lastName,
-            creatorType: "author",
-          });
+          return { firstName: author.firstName || "", lastName: author.lastName, creatorType: "author" };
         }
+        if (author.isCorporate || isCorporateAuthor(author.name)) {
+          return { lastName: author.name, creatorType: "author", fieldMode: 1 };
+        }
+        const { lastName, firstName } = parseAuthorName(author.name);
+        return { firstName, lastName, creatorType: "author" };
+      });
+      let authors = source;
+      if (own.length > 0) {
+        const merged = mergeAuthorCreators(own, [], source);
+        // Unmatched authors: the lists do not line up, so the user's stays.
+        if (!merged) break;
+        // The user's spelling wins; bare initials may still grow into the full name.
+        authors = merged.authors.map(c => {
+          const full = source.find(s => s !== c && samePerson(c, s));
+          return full && isInitials(c.firstName) && !isInitials(full.firstName)
+            ? { ...c, firstName: full.firstName } : c;
+        });
+        if (authors.length === own.length && authors.every((c, i) => c === own[i])) break;
       }
       // The databases list authors only: keep editors, translators and the rest.
-      for (const c of others) item.setCreator(item.getCreators().length, c);
+      const next = spliceAuthors(all, isAuthor, authors);
+      for (let i = all.length - 1; i >= 0; i--) item.removeCreator(i);
+      next.forEach((c, i) => item.setCreator(i, c));
       break;
     }
     case "volume":
@@ -549,7 +580,9 @@ function applyDiffToItem(
       item.setField("issue", diff.newValue);
       break;
     case "pages":
-      item.setField("pages", diff.newValue);
+      if (!coversPages(item.getField("pages") as string, diff.newValue)) {
+        item.setField("pages", expandPages(diff.newValue));
+      }
       break;
     case "journalAbbreviation":
       try { item.setField("journalAbbreviation", diff.newValue); } catch { /* may not exist */ }
@@ -579,6 +612,8 @@ export function showPreviewModal(
   legMatch: LegislativeMatch | null,
   legFields: LegislativeFields | null,
   mode?: AutoUpdateMode,
+  /** What accepting the legislative row changes on the item. */
+  legChanges = "",
 ): Promise<Set<string> | null> {
   return new Promise((resolve) => {
     // Build overlay
@@ -610,7 +645,7 @@ export function showPreviewModal(
 
       const cb = doc.createElement("input") as HTMLInputElement;
       cb.type = "checkbox";
-      cb.checked = mode === "hybrid" ? diff.isNew : true;
+      cb.checked = !diff.uncertain && (mode === "hybrid" ? diff.isNew : true);
       cb.style.marginTop = "3px";
       row.appendChild(cb);
       checkboxes.push({ field: diff.field, cb });
@@ -619,7 +654,8 @@ export function showPreviewModal(
       info.style.flex = "1";
 
       const fieldLabel = doc.createElement("strong");
-      fieldLabel.textContent = diff.field + (diff.isNew ? " (new)" : "");
+      fieldLabel.textContent = diff.field + (diff.isNew ? " (new)" : "")
+        + (diff.uncertain ? " · uncertain, the record may be another work" : "");
       info.appendChild(fieldLabel);
 
       if (!diff.isNew && diff.oldValue) {
@@ -647,7 +683,7 @@ export function showPreviewModal(
 
       const cb = doc.createElement("input") as HTMLInputElement;
       cb.type = "checkbox";
-      cb.checked = mode !== "hybrid";
+      cb.checked = mode === "preview";
       cb.style.marginTop = "3px";
       row.appendChild(cb);
       checkboxes.push({ field: "legislative", cb });
@@ -663,7 +699,8 @@ export function showPreviewModal(
       detail.style.cssText = "color:#2a7;font-size:13px;";
       detail.textContent =
         `${legMatch.jurisdiction} ${legMatch.subType}` +
-        (legFields.codeNumber ? ` — ${legFields.codeNumber}` : "");
+        (legFields.codeNumber ? ` — ${legFields.codeNumber}` : "") +
+        (legChanges ? ` · ${legChanges}` : "");
       info.appendChild(detail);
 
       row.appendChild(info);
@@ -736,6 +773,8 @@ interface BatchUpdateResult {
   conflicts?: string[];
   /** No database had a record for this item. */
   noMatch?: boolean;
+  /** The proposed changes; the scan itself writes nothing. */
+  plan?: ItemPlan;
 }
 
 /** How a candidate record was tied to the item. Only "title" may rewrite the DOI. */
@@ -754,10 +793,43 @@ const BOOK_FIELDS = ["publisher", "place", "year", "isbn"] as const;
  * 2. If primary match has missing volume/issue/pages, try supplementary sources
  * 3. Merge the best data from all available sources
  */
-async function findMatch(
+interface LookupState {
+  contradiction: boolean;
+  /** The DOI record has another title and nothing else against it. */
+  otherTitle: boolean;
+  idUnanswered: boolean;
+  searchUnanswered: boolean;
+}
+
+export async function findMatch(item: any, itemType: string) {
+  const seen: LookupState = {
+    contradiction: false, otherTitle: false, idUnanswered: false, searchUnanswered: false,
+  };
+  const facts = factsOf(item);
+  const found = await searchMatch(item, itemType, facts, seen);
+  const paper = found.paper;
+  if (paper?.pages) paper.pages = expandPages(paper.pages);
+
+  const doi = normalizeDOI(facts.doi);
+  const byIdentifier = !!paper && found.matchedBy !== "title";
+  let lookup: Lookup;
+  // Found by PMID or ISBN but carrying another DOI: that does not settle the item's DOI.
+  const otherDoi = !!doi && !!paper?.doi && !sameDoi(doi, paper.doi);
+  if ((byIdentifier && !otherDoi) || (paper && sameDoi(doi, paper.doi))) lookup = "ok";
+  else if (seen.contradiction) lookup = "contradiction";
+  else if (doi) lookup = seen.otherTitle ? "ok" : seen.idUnanswered ? "no-answer" : "not-found";
+  else if (paper) lookup = "ok";
+  else lookup = seen.idUnanswered || seen.searchUnanswered ? "no-answer" : "not-found";
+
+  return { ...found, lookup, certain: !!paper && certainMatch(facts, paper, byIdentifier, seen.contradiction) };
+}
+
+async function searchMatch(
   item: any,
   itemType: string,
-): Promise<{ paper: any | null; source: string; matchedBy: MatchedBy; conflicts: string[] } | null> {
+  facts: WorkFacts,
+  seen: LookupState,
+): Promise<{ paper: any | null; source: string; matchedBy: MatchedBy; conflicts: string[] }> {
   const doi = normalizeDOI((item.getField("DOI") as string));
   const pmid = (item.getField("extra") as string)?.match(/PMID:\s*(\d+)/)?.[1] || "";
   const isbn = (item.getField("ISBN") as string)?.trim();
@@ -765,8 +837,14 @@ async function findMatch(
   const cleanQuery = title ? title.slice(0, 100).replace(/[^\p{L}\p{N}\s]/gu, " ").replace(/\s+/g, " ").trim() : "";
 
   // Two works can share a title; a title hit by other authors is not this item.
-  const sameWork = (results: any[], min: number) =>
-    bestTitleMatch(title, results.filter(r => authorsAgree(item.getCreators(), r.authors)), min);
+  const sameWork = (results: any[], min: number) => {
+    // A working DOI stays: only a disproved one lets a title hit carry another.
+    const keepDoi = !!doi && isWellFormedDoi(doi) && !seen.contradiction;
+    return bestTitleMatch(title, results.filter(r => authorsCompatible(item.getCreators(), r.authors)
+      && !titleConflict(title, r.title) && !(keepDoi && r.doi && !sameDoi(doi, r.doi))), min);
+  };
+  const failed = (err: unknown) => { if (!isNotFoundError(err)) seen.idUnanswered = true; };
+  const unanswered = (err: unknown) => { if (!isNotFoundError(err)) seen.searchUnanswered = true; };
 
   let bestPaper: any = null;
   let bestSource = "";
@@ -779,13 +857,17 @@ async function findMatch(
    * about this item. Reject it when the titles describe different works —
    * otherwise a single wrong DOI rewrites journal, year, volume and pages.
    */
-  const verify = (candidate: any, src: string): boolean => {
+  const verify = (candidate: any, src: string, byDoi = false): boolean => {
     if (!candidate) return false;
     if (titlesAgree(title, candidate.title)) return true;
     conflicts.push(
       `${src} → "${String(candidate.title || "?").slice(0, 70)}"` +
       (candidate.doi ? ` (${candidate.doi})` : ""),
     );
+    if (byDoi) {
+      if (contradicts(facts, candidate)) seen.contradiction = true;
+      else seen.otherTitle = true;
+    }
     return false;
   };
 
@@ -832,6 +914,14 @@ async function findMatch(
     if (!primary.pmid) {
       primary.pmid = pick("pmid");
     }
+
+    const years = [primary.year, ...(primary.altYears ?? []), supplement.year, ...(supplement.altYears ?? [])]
+      .filter((y: number) => y > 0);
+    if (years.length > 0) {
+      primary.year ||= years[0];
+      const alt = [...new Set(years)].filter(y => y !== primary.year);
+      if (alt.length > 0) primary.altYears = alt;
+    }
   };
 
   // ── 1. Primary match: DOI → CrossRef, Europe PMC, PubMed ──────
@@ -840,17 +930,18 @@ async function findMatch(
   // free-text search. Skip it and let the title search re-identify the item.
   if (doi && !isWellFormedDoi(doi)) {
     conflicts.push(`DOI incomplet/malformat în item: "${doi}"`);
+    seen.contradiction = true;
   } else if (doi) {
     // 1a. CrossRef DOI lookup
     try {
       const resp = await lookupCrossRefDOI(doi);
-      if (verify(resp.results[0], "CrossRef")) {
+      if (verify(resp.results[0], "CrossRef", true)) {
         bestPaper = resp.results[0];
         bestSource = "CrossRef";
         hasCrossrefMatch = true;
         matchedBy = "doi";
       }
-    } catch { /* continue */ }
+    } catch (err) { failed(err); }
 
     // 1b. Also query Europe PMC by DOI (always, for supplementary data)
     if (hasCrossrefMatch && isIncomplete(bestPaper)) {
@@ -879,10 +970,14 @@ async function findMatch(
     // DOI not in CrossRef — try Europe PMC as primary
     try {
       const resp = await searchEuropePMC({ query: doi, maxResults: 3 });
-      if (verify(resp.results[0], "EuropePMC")) {
-        return { paper: resp.results[0], source: "EuropePMC", matchedBy: "doi", conflicts };
+      // Free-text search: only the record carrying this DOI speaks for it.
+      const record = resp.results.find((r: any) => sameDoi(r.doi, doi))
+        ?? resp.results.find((r: any) => !r.doi && titlesAgree(title, r.title));
+      if (verify(record, "EuropePMC", true)) {
+        // A record without a DOI was recognised by its title only.
+        return { paper: record, source: "EuropePMC", matchedBy: record!.doi ? "doi" : "title", conflicts };
       }
-    } catch { /* continue */ }
+    } catch (err) { failed(err); }
   }
 
   // ── 2. PMID lookup ─────────────────────────────────────────────
@@ -907,14 +1002,14 @@ async function findMatch(
 
         return { paper: bestPaper, source: bestSource, matchedBy, conflicts };
       }
-    } catch { /* continue */ }
+    } catch (err) { failed(err); }
 
     try {
       const resp = await searchEuropePMC({ query: pmid, maxResults: 3 });
       if (verify(resp.results[0], "EuropePMC")) {
         return { paper: resp.results[0], source: "EuropePMC", matchedBy: "pmid", conflicts };
       }
-    } catch { /* continue */ }
+    } catch (err) { failed(err); }
   }
 
   // ── 3. ISBN lookup (books) ─────────────────────────────────────
@@ -924,21 +1019,21 @@ async function findMatch(
       if (verify(resp.results[0], "OpenLibrary")) {
         return { paper: resp.results[0], source: "OpenLibrary", matchedBy: "isbn", conflicts };
       }
-    } catch { /* continue */ }
+    } catch (err) { failed(err); }
 
     try {
       const resp = await searchGoogleBooks({ query: isbn, maxResults: 3 });
       if (verify(resp.results[0], "GoogleBooks")) {
         return { paper: resp.results[0], source: "GoogleBooks", matchedBy: "isbn", conflicts };
       }
-    } catch { /* continue */ }
+    } catch (err) { failed(err); }
   }
 
   // ── 4. Title search (all sources) ──────────────────────────────
   // Also the recovery path: reached whenever the identifiers above were
   // absent, malformed, or pointed at a different article.
   if (cleanQuery.length < 15) {
-    return conflicts.length > 0 ? { paper: null, source: "", matchedBy, conflicts } : null;
+    return { paper: null, source: "", matchedBy, conflicts };
   }
   matchedBy = "title";
 
@@ -947,7 +1042,7 @@ async function findMatch(
     const resp = await searchCrossRef({ query: cleanQuery, maxResults: 5 });
     bestPaper = sameWork(resp.results, 0.85);
     if (bestPaper) { bestSource = "CrossRef"; hasCrossrefMatch = true; }
-  } catch { /* continue */ }
+  } catch (err) { unanswered(err); }
 
   // 4b. Europe PMC (primary or supplement)
   try {
@@ -972,7 +1067,7 @@ async function findMatch(
         bestSource += "+EuropePMC";
       }
     }
-  } catch { /* continue */ }
+  } catch (err) { unanswered(err); }
 
   // 4c. DOAJ (supplementary)
   if (itemType === "journalArticle") {
@@ -983,7 +1078,7 @@ async function findMatch(
         if (!bestPaper) { bestPaper = match; bestSource = "DOAJ"; }
         else { mergeInto(bestPaper, match); bestSource += "+DOAJ"; }
       }
-    } catch { /* continue */ }
+    } catch (err) { unanswered(err); }
   }
 
   // 4d. Books: Open Library + Google Books
@@ -995,7 +1090,7 @@ async function findMatch(
         if (!bestPaper) { bestPaper = match; bestSource = "OpenLibrary"; }
         else { mergeInto(bestPaper, match); bestSource += "+OpenLibrary"; }
       }
-    } catch { /* continue */ }
+    } catch (err) { unanswered(err); }
 
     try {
       const resp = await searchGoogleBooks({ query: cleanQuery, maxResults: 5 });
@@ -1004,11 +1099,15 @@ async function findMatch(
         if (!bestPaper) { bestPaper = match; bestSource = "GoogleBooks"; }
         else { mergeInto(bestPaper, match); bestSource += "+GoogleBooks"; }
       }
-    } catch { /* continue */ }
+    } catch (err) { unanswered(err); }
   }
 
   if (bestPaper) return { paper: bestPaper, source: bestSource, matchedBy, conflicts };
-  return conflicts.length > 0 ? { paper: null, source: "", matchedBy, conflicts } : null;
+  return { paper: null, source: "", matchedBy, conflicts };
+}
+
+function isInitials(first: string | undefined): boolean {
+  return /^(\p{Lu}\.?[\s-]*){1,3}$/u.test((first ?? "").trim());
 }
 
 /** Normalize a DOI: strip URL prefixes, trim whitespace */
@@ -1037,26 +1136,27 @@ function bestTitleMatch(targetTitle: string | undefined, candidates: any[], minS
 }
 
 /**
- * Scan all journal articles AND books, verify against CrossRef, and auto-correct.
+ * Scan all journal articles AND books and verify them against CrossRef and the
+ * other databases. Returns proposals; nothing is saved here.
  *
  * - Items with DOI → DOI lookup
  * - Items without DOI → title search + similarity match
  * - "Fill" mode: only adds missing fields, never overwrites
- * - "Verify" mode: checks ALL fields, corrects discrepancies automatically
+ * - "Verify" mode: checks ALL fields, proposes corrections too
  */
 export async function batchAutoUpdateLibrary(options?: {
   verify?: boolean;
-  dryRun?: boolean;
   maxItems?: number;
   startFrom?: number;         // resume from checkpoint
   /** Item order kept between chunks: the first call fills it, later ones follow it. */
   order?: number[];
   sortMode?: string;          // "modified-desc" | "modified-asc" | "title-asc"
   cancelToken?: { cancelled: boolean };
+  /** Every 100 items, with the results so far of this call. */
+  onCheckpoint?: (index: number, results: BatchUpdateResult[]) => Promise<void>;
   onProgress?: (current: number, total: number, title: string, source: string) => void;
 }): Promise<BatchUpdateResult[]> {
   const verify = options?.verify ?? true;
-  const dryRun = options?.dryRun ?? false;
   const maxItems = options?.maxItems ?? Infinity;
   const startFrom = options?.startFrom ?? 0;
   const sortMode = options?.sortMode ?? "modified-desc";
@@ -1067,7 +1167,7 @@ export async function batchAutoUpdateLibrary(options?: {
 
   // Collect ALL journal articles + books (with DOI or meaningful title)
   // But ONLY those missing data — skip already-complete items for speed
-  const allItems: Array<{ item: any; itemType: string; missingFields: string[] }> = [];
+  let allItems: Array<{ item: any; itemType: string; missingFields: string[] }> = [];
 
   for (const type of ["journalArticle", "book"]) {
     const s = new Zotero.Search();
@@ -1124,36 +1224,45 @@ export async function batchAutoUpdateLibrary(options?: {
     });
   }
 
-  // Saving an item changes its modification date, so sorting again for every
-  // chunk would shift the list under the cursor and skip items.
+  // A resumed run follows its first order: edits in between change the sorting,
+  // and a deleted item keeps its place so that no other one is skipped.
   const order = options?.order;
   if (order?.length) {
-    const position = new Map(order.map((id, index) => [id, index]));
-    const at = (entry: { item: any }) => position.get(entry.item.id) ?? Infinity;
-    allItems.sort((a, b) => (at(a) === at(b) ? 0 : at(a) - at(b)));
+    const found = new Map(allItems.map(entry => [entry.item.id, entry]));
+    const known = new Set(order);
+    const added = allItems.filter(entry => !known.has(entry.item.id));
+    order.push(...added.map(entry => entry.item.id));
+    allItems = order.map(id => found.get(id) ?? { item: null, itemType: "", missingFields: [], id } as any);
   } else if (order) {
     order.push(...allItems.map(entry => entry.item.id));
   }
 
   Zotero.log(`[InstantCite] BatchAutoUpdate: ${allItems.length} items to process (verify=${verify}, sort=${sortMode})`);
 
-  const total = Math.min(allItems.length, maxItems);
+  const end = Math.min(allItems.length, startFrom + maxItems);
+  let stoppedEarly = false;
   const results: BatchUpdateResult[] = [];
   const sourceStats: Record<string, number> = {};
   let noMatch = 0;
 
   const CHECKPOINT_INTERVAL = 100;
 
-  for (let i = startFrom; i < Math.min(allItems.length, startFrom + maxItems); i++) {
+  for (let i = startFrom; i < end; i++) {
     // Check cancellation
-    if (cancelToken?.cancelled) {
+    const cancelled = () => {
+      if (!cancelToken?.cancelled && !isShutDown()) return false;
+      stoppedEarly = true;
       Zotero.log(`[InstantCite] BatchAutoUpdate: cancelled at ${i}/${allItems.length}`);
-      // Save checkpoint
-      try { Zotero.Prefs.set("InstantCite.autoUpdateCheckpoint", i); } catch { /* ok */ }
-      break;
-    }
+      try { if (!isShutDown()) Zotero.Prefs.set("InstantCite.autoUpdateCheckpoint", i); } catch { /* ok */ }
+      return true;
+    };
+    if (cancelled()) break;
 
     const { item, itemType } = allItems[i];
+    if (!item) {
+      results.push({ itemId: (allItems[i] as any).id, title: "", doi: "", added: [], changed: [], itemType: "" });
+      continue;
+    }
     const itemTitle = (item.getField("title") as string) || "Untitled";
     const doi = normalizeDOI((item.getField("DOI") as string)) || "";
 
@@ -1161,6 +1270,7 @@ export async function batchAutoUpdateLibrary(options?: {
 
     try {
       const match = await findMatch(item, itemType);
+      if (cancelled()) break;
       if (!match || !match.paper) {
         // No usable record. When identifiers resolved to a different article,
         // report it — that item's DOI needs a human decision.
@@ -1180,77 +1290,15 @@ export async function batchAutoUpdateLibrary(options?: {
       if (onProgress) onProgress(i + 1, allItems.length, itemTitle, match.source);
 
       const paper = match.paper;
-      const added: string[] = [];
-      const changed: string[] = [];
-
-      const fieldMap: Record<string, string> = itemType === "book"
-        ? { publisher: "publisher", place: "place", isbn: "ISBN" }
-        : { volume: "volume", issue: "issue", pages: "pages", issn: "ISSN", journalAbbreviation: "journalAbbreviation" };
-
-      for (const [paperField, zField] of Object.entries(fieldMap)) {
-        const paperVal = ((paper as any)[paperField] ?? "").toString().trim();
-        if (!paperVal) continue;
-
-        let itemVal = "";
-        try { itemVal = ((item.getField(zField) as string) ?? "").trim(); } catch { /* field may not exist */ }
-
-        if (!itemVal && paperVal) {
-          added.push(`${zField}: ${paperVal}`);
-          if (!dryRun) { try { item.setField(zField, paperVal); } catch { /* skip */ } }
-        } else if (verify && itemVal && paperVal && itemVal.toLowerCase() !== paperVal.toLowerCase()) {
-          changed.push(`${zField}: "${itemVal}" → "${paperVal}"`);
-          if (!dryRun) { try { item.setField(zField, paperVal); } catch { /* skip */ } }
-        }
-      }
-
-      // Year check
-      if (verify && paper.year > 0) {
-        const dateStr = (item.getField("date") as string)?.trim() || "";
-        const itemYearMatch = dateStr.match(/(\d{4})/);
-        const itemYear = itemYearMatch ? parseInt(itemYearMatch[1], 10) : 0;
-        if (itemYear > 0 && itemYear !== paper.year) {
-          changed.push(`year: ${itemYear} → ${paper.year}`);
-          if (!dryRun) { try { item.setField("date", dateStr.replace(/\d{4}/, String(paper.year))); } catch { /* skip */ } }
-        } else if (itemYear === 0 && paper.year > 0) {
-          added.push(`year: ${paper.year}`);
-          if (!dryRun) { try { item.setField("date", String(paper.year)); } catch { /* skip */ } }
-        }
-      }
-
-      // Journal name for articles
-      if (verify && itemType === "journalArticle" && paper.journal) {
-        const itemJournal = ((item.getField("publicationTitle") as string) ?? "").trim();
-        const paperJournal = paper.journal.trim();
-        if (itemJournal && paperJournal && itemJournal.toLowerCase() !== paperJournal.toLowerCase()
-            && itemJournal.length > 2 && paperJournal.length > 2) {
-          changed.push(`journal: "${itemJournal}" → "${paperJournal}"`);
-          if (!dryRun) { try { item.setField("publicationTitle", paperJournal); } catch { /* skip */ } }
-        } else if (!itemJournal && paperJournal) {
-          added.push(`journal: ${paperJournal}`);
-          if (!dryRun) { try { item.setField("publicationTitle", paperJournal); } catch { /* skip */ } }
-        }
-      }
-
-      // DOI: fill when missing, and correct one that belonged to another
-      // article. Only a title match licenses a rewrite — a record found *by*
-      // the DOI can never disagree with it.
-      if (paper.doi) {
-        if (!doi) {
-          added.push(`DOI: ${paper.doi}`);
-          if (!dryRun) { try { item.setField("DOI", paper.doi); } catch { /* skip */ } }
-        } else if (verify && match.matchedBy === "title" && !sameDoi(doi, paper.doi)) {
-          changed.push(`DOI: "${doi}" → "${paper.doi}" (old DOI pointed to another article)`);
-          if (!dryRun) { try { item.setField("DOI", paper.doi); } catch { /* skip */ } }
-        }
-      }
-
-      if (!dryRun && (added.length > 0 || changed.length > 0)) {
-        await item.saveTx();
-      }
+      const plan = planUpdate(item, itemType, match, verify);
+      const usable = plan?.changes.filter(c => c.applicable !== false) ?? [];
+      const added = usable.filter(c => !c.old).map(describe);
+      const changed = usable.filter(c => c.old).map(describe);
 
       results.push({
         itemId: item.id, title: itemTitle, doi: doi || (paper as any).doi || "",
         added, changed, itemType,
+        ...(plan ? { plan } : {}),
         conflicts: match.conflicts.length > 0 ? match.conflicts : undefined,
       });
     } catch (e: any) {
@@ -1263,6 +1311,7 @@ export async function batchAutoUpdateLibrary(options?: {
     // Save checkpoint every 100 items
     if ((i - startFrom) > 0 && (i - startFrom) % CHECKPOINT_INTERVAL === 0) {
       try { Zotero.Prefs.set("InstantCite.autoUpdateCheckpoint", i); } catch { /* ok */ }
+      await options?.onCheckpoint?.(i + 1, results);
     }
 
     // Rate limit with shorter delay for multi-source efficiency
@@ -1277,7 +1326,7 @@ export async function batchAutoUpdateLibrary(options?: {
   }
 
   // Clear checkpoint on completion
-  try { Zotero.Prefs.clear("InstantCite.autoUpdateCheckpoint"); } catch { /* ok */ }
+  if (!stoppedEarly && end === allItems.length) try { Zotero.Prefs.clear("InstantCite.autoUpdateCheckpoint"); } catch { /* ok */ }
 
   const filled = results.filter(r => r.added.length > 0).length;
   const corrected = results.filter(r => r.changed.length > 0).length;
@@ -1336,24 +1385,34 @@ async function quickCount(): Promise<{ articles: number; books: number; examples
   return { articles, books, examples: [] };
 }
 
+let batchWindow: Window | null = null;
+let batchStarting = false;
+
 /**
  * Show progress/results UI for batch library auto-update.
- */
-/**
- * Show progress/results UI for batch library auto-update.
- * Always runs in verify+fix mode. Processes in chunks of 500.
+ * Always runs in verify mode, then opens the preview. Processes in chunks of 500.
  * Minimal logging — only shows summary every 100 items.
  */
 export async function runBatchAutoUpdateWithUI(): Promise<void> {
   const mainWin = Zotero.getMainWindow();
   if (!mainWin) return;
+  if (batchWindow && !batchWindow.closed) { batchWindow.focus(); return; }
+  if (batchStarting) return;
 
   // Check checkpoint
   let checkpoint = 0;
   try { checkpoint = Zotero.Prefs.get("InstantCite.autoUpdateCheckpoint") as number || 0; } catch { /* */ }
 
   // Fast local scan first
-  const { articles, books } = await quickCount();
+  let articles: number, books: number;
+  let pending: Awaited<ReturnType<typeof loadPending>>;
+  batchStarting = true;
+  try {
+    ({ articles, books } = await quickCount());
+    pending = await loadPending();
+  } finally {
+    batchStarting = false;
+  }
   const total = articles + books;
   if (total === 0) {
     Services.prompt.alert(mainWin, "AutoUpdate Library", "No verifiable items found (need DOI or meaningful title).");
@@ -1368,12 +1427,27 @@ export async function runBatchAutoUpdateWithUI(): Promise<void> {
   const breakdown = [articles > 0 ? `${articles} articles` : "", books > 0 ? `${books} books` : ""].filter(Boolean).join(", ");
   const estMin = Math.max(1, Math.round(total * 0.2 / 60));
   let msg = `${total} items (${breakdown}) will be verified against CrossRef, Europe PMC, PubMed + others.\n`;
-  msg += `Volume, issue, pages, publisher, place, ISBN — all checked and auto-corrected.\n`;
+  msg += `Volume, issue, pages, publisher, place, ISBN — all checked.\n`;
+  msg += `Every change is shown first. Nothing is written until you apply it.\n`;
   msg += `Order: ${sortLabel} (change in Tools → Instant Cite settings).\n`;
   msg += `Estimated time: ~${estMin} minutes.`;
-  if (checkpoint > 0) msg += `\n\nResuming from checkpoint #${checkpoint}.`;
 
-  if (!Services.prompt.confirm(mainWin, "AutoUpdate Library", msg)) return;
+  if (pending) {
+    const proposals = pending.plans.length;
+    const ps = Services.prompt;
+    const choice = ps.confirmEx(mainWin, "AutoUpdate Library",
+      `${msg}\n\nAn earlier run stopped after ${pending.cursor} items, with ${proposals} item(s) still to review.`,
+      ps.BUTTON_POS_0 * ps.BUTTON_TITLE_IS_STRING + ps.BUTTON_POS_1 * ps.BUTTON_TITLE_IS_STRING
+        + ps.BUTTON_POS_2 * ps.BUTTON_TITLE_CANCEL,
+      "Resume", "Start Over", "", null as any, {} as any);
+    if (choice === 2) return;
+    if (choice === 1) { pending = null; checkpoint = 0; }
+    else checkpoint = pending.cursor;
+  } else {
+    if (checkpoint > 0) msg += `\n\nResuming from checkpoint #${checkpoint}.`;
+    if (!Services.prompt.confirm(mainWin, "AutoUpdate Library", msg)) return;
+  }
+  if (isShutDown()) return;
 
   // Open progress window
   const win = mainWin.openDialog(
@@ -1382,10 +1456,13 @@ export async function runBatchAutoUpdateWithUI(): Promise<void> {
     "chrome,centerscreen,resizable=yes,width=650,height=620",
   );
 
-  const cancelToken = { cancelled: false };
+  batchWindow = win;
+  trackWindow(win);
+
+  const cancelToken = beginOperation();
   let cursor = checkpoint > 0 ? checkpoint : 0;
-  const order: number[] = [];
-  let modified = 0;
+  const order: number[] = pending?.order ?? [];
+  let plans: ItemPlan[] = pending?.plans ?? [];
   let totalFilled = 0;
   let totalCorrected = 0;
   let totalNoMatch = 0;
@@ -1418,8 +1495,11 @@ export async function runBatchAutoUpdateWithUI(): Promise<void> {
     while (!cancelToken.cancelled) {
       const chunkStart = Date.now();
       const results = await batchAutoUpdateLibrary({
-        verify: true, dryRun: false,
+        verify: true,
         maxItems: 500, startFrom: cursor, sortMode, order, cancelToken,
+        onCheckpoint: (index, soFar) => savePending({
+          order, cursor: index, plans: [...plans, ...soFar.flatMap(r => r.plan ? [r.plan] : [])],
+        }),
         onProgress: (current, _t, title) => {
           if (win.closed) cancelToken.cancelled = true; // closed with X
           // Update every 5 items for smooth progress
@@ -1440,7 +1520,7 @@ export async function runBatchAutoUpdateWithUI(): Promise<void> {
 
       for (const r of results) {
         if (r.error) { totalErrors++; continue; }
-        if (r.added.length > 0 || r.changed.length > 0) modified++;
+        if (r.plan) plans.push(r.plan);
         if (r.added.length > 0) totalFilled += r.added.length;
         if (r.changed.length > 0) totalCorrected += r.changed.length;
         if (r.noMatch) totalNoMatch++;
@@ -1456,22 +1536,23 @@ export async function runBatchAutoUpdateWithUI(): Promise<void> {
       updateUI();
 
       // Chunk summary in log
-      const fixedInChunk = results.filter(r => r.added.length > 0 || r.changed.length > 0).length;
+      const foundInChunk = results.filter(r => r.plan).length;
       try {
         const logEl = $("log-area");
-        if (logEl) logEl.textContent += `[${elapsed}s] ${fixedInChunk} fixed, total: ${totalFilled} new + ${totalCorrected} corrected | cursor=${cursor}\n`;
+        if (logEl) logEl.textContent += `[${elapsed}s] ${foundInChunk} with proposals, total: ${totalFilled} to fill + ${totalCorrected} to correct | cursor=${cursor}\n`;
       } catch { /* */ }
 
-      Zotero.log(`[InstantCite] ${elapsed}s — filled=${totalFilled} corrected=${totalCorrected} cursor=${cursor}`);
+      Zotero.log(`[InstantCite] ${elapsed}s — to fill=${totalFilled} to correct=${totalCorrected} cursor=${cursor}`);
 
       if (cancelToken.cancelled) break;
+      await savePending({ order, cursor, plans });
       if (results.length < 500) break;
     }
 
     updateUI();
     try {
       const bar = $("progress-bar"); if (bar && !cancelToken.cancelled) (bar as any).style.width = "100%";
-      const pt = $("progress-text"); if (pt) pt.textContent = cancelToken.cancelled ? "Cancelled" : "Complete!";
+      const pt = $("progress-text"); if (pt) pt.textContent = cancelToken.cancelled ? "Cancelled. Nothing was changed." : "Complete! Nothing was changed yet.";
       const btn = $("btn-cancel"); if (btn) {
         btn.textContent = "Close";
         btn.className = "btn-close";
@@ -1479,15 +1560,41 @@ export async function runBatchAutoUpdateWithUI(): Promise<void> {
       }
     } catch { /* */ }
 
-    if (cancelToken.cancelled) {
-      // Oldest first: the items just changed move to the end of the next run's list.
-      const resumeAt = sortMode === "modified-asc" ? Math.max(0, cursor - modified) : cursor;
-      try { Zotero.Prefs.set("InstantCite.autoUpdateCheckpoint", resumeAt); } catch { /* */ }
-    } else {
-      try { Zotero.Prefs.clear("InstantCite.autoUpdateCheckpoint"); } catch { /* */ }
+    if (isShutDown()) return;
+    const run: PendingRun = { order, cursor, plans };
+    const finished = !cancelToken.cancelled;
+    try {
+      if (finished) Zotero.Prefs.clear("InstantCite.autoUpdateCheckpoint");
+      else Zotero.Prefs.set("InstantCite.autoUpdateCheckpoint", cursor);
+    } catch { /* */ }
+    await savePending(plans.length === 0 && (finished || cursor === 0) ? null : run);
+
+    if (plans.length > 0) {
+      const review = () => openReview({
+        tool: "AutoUpdate Library",
+        scan: () => ({ plans, intro: totalErrors ? `${totalErrors} item(s) could not be checked.` : undefined }),
+        // The user has decided about these; what is left is the rest of the library.
+        onApplied: report => {
+          if (report.cancelled) return;
+          plans = run.plans = [];
+          $("btn-review")?.remove();
+          return savePending(finished ? null : run);
+        },
+      });
+      const btn = $("btn-cancel");
+      if (btn) {
+        const open = win.document.createElement("button");
+        open.id = "btn-review";
+        open.className = "btn-close";
+        open.textContent = `Review ${plans.length} item(s)`;
+        open.addEventListener("click", review);
+        btn.parentNode!.insertBefore(open, btn);
+      }
+      if (finished) review();
     }
 
   } finally {
+    endOperation(cancelToken);
     mainWin.removeEventListener("keydown", onKey);
   }
 }

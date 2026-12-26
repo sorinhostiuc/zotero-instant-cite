@@ -37,7 +37,7 @@ export function clearPersistentDialogWindow(win?: Window) {
  * one-shot `load` listener for the Carbon call, so it must run *before* the
  * window finishes loading. Falls back to win.focus() outside Zotero (tests).
  */
-function bringToForeground(win: Window) {
+export function bringToForeground(win: Window) {
   try {
     if (typeof Zotero !== "undefined") {
       const activate = (Zotero as any)?.Utilities?.Internal?.activate;
@@ -64,7 +64,10 @@ function createDialogWindow(
   // Before load: activate() needs to hook the window's load event itself.
   bringToForeground(win);
   win.addEventListener("load", () => onLoad(win), { once: true } as any);
-  win.addEventListener("unload", () => clearPersistentDialogWindow(win), { once: true } as any);
+  win.addEventListener("unload", () => {
+    // The blank page also unloads when the dialog page replaces it
+    if (win.location?.toString() !== "about:blank") clearPersistentDialogWindow(win);
+  });
   return win;
 }
 

@@ -48,8 +48,83 @@ export function sameDoi(a: string | undefined | null, b: string | undefined | nu
 /** Below this bigram-Jaccard score two titles are treated as different works. */
 export const TITLE_AGREEMENT_MIN = 0.55;
 
-function normalizeTitle(s: string): string {
-  return s.toLowerCase().replace(/[^a-z0-9\s]/g, " ").replace(/\s+/g, " ").trim();
+/** Letters that Unicode does not split into base and accent. */
+const UNSPLIT: Record<string, string> = { ø: "o", ł: "l", ß: "ss", æ: "ae", œ: "oe", đ: "d", ħ: "h", ı: "i" };
+
+export function foldLetters(s: string): string {
+  return s.replace(/[øłßæœđħı]/g, c => UNSPLIT[c]);
+}
+
+export function normalizeTitle(s: string): string {
+  // Only the Latin/Greek/Cyrillic accent block is dropped: other scripts need their marks.
+  // "10,000" is one number and "2010-19" the same span as "2010-2019".
+  const numbers = s.replace(/(\d)[,.](?=\d{3}\b)/g, "$1")
+    .replace(/\b(19|20)(\d\d)[-\u2010-\u2015](\d\d)(?![\d-])/g, "$1$2-$1$3");
+  return foldLetters(numbers.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase())
+    .replace(/[^\p{L}\p{M}\p{N}]+/gu, " ").trim();
+}
+
+/** Notices and answers quote the title of the work they are about, but are other works. */
+const NOTICE_KINDS: Array<[string, RegExp]> = [
+  ["erratum", /^((publisher'?s?|author) )?(erratum|errata|erata|corrigendum|corrigenda)\b|^addendum( to)? ?:|^(correction|addendum) (to|of|for) (["\u201c]|.{0,80}\bet al\b)|^((publisher'?s?|author) )?correction( (to|for))? ?:|^(publisher'?s?|author) correction\b|[([](erratum|corrigendum|correction)[)\]]\W*$/],
+  ["retraction", /^retraction( (notice|note|statement))?( (to|of|for))? ?:|^retraction (notice|note)\b|^notice of retraction\b|^retraction of ["\u201c']/],
+  ["concern", /^expression of concern\b/],
+  ["comment", /^(comments?|commentary) (on|to)\b|^(comments?|commentary|re) ?:/],
+  ["reply", /^((the )?authors?['\u2019]?s?['\u2019]? )?(in )?(reply|response) ?:|^((the )?authors?['\u2019]?s?['\u2019]? )?(in )?reply to\b|^(in )?response to (["\u201c\u2018']|(the )?(comments?|letter)\b)/],
+];
+
+export function noticeKind(title: string | undefined | null): string {
+  const t = String(title ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase().replace(/\s+/g, " ").trim();
+  return NOTICE_KINDS.find(([, re]) => re.test(t))?.[0] ?? "";
+}
+
+function editionNumber(title: string): string {
+  return title.match(/\b(\d+) ?(st|nd|rd|th) (edition|ed)\b/i)?.[1] ?? "";
+}
+
+/** "Correction to <title>" without quotes or colon only shows next to the title itself. */
+function isNoticeAbout(notice: string, work: string): boolean {
+  const lead = /^((publisher s|author) )?(correction|addendum|amendment|erratum|corrigendum)( (to|for|of))? /;
+  const prefix = notice.match(lead)?.[0];
+  return !!prefix && !lead.test(work) && work.length >= 15 && notice.slice(prefix.length).endsWith(work);
+}
+
+const ROMAN = ["", "i", "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix", "x"];
+
+function partNumber(title: string): string {
+  const n = title.match(/\b(?:part|partea|vol|volume|volumul|chapter|capitolul) ([ivx]+|\d+)\b/)?.[1] ?? "";
+  return n && ROMAN.indexOf(n) > 0 ? String(ROMAN.indexOf(n)) : n;
+}
+
+/** Each side has a number that the other lacks: "report 2019" and "report 2020". */
+function numbersConflict(a: string, b: string): boolean {
+  const x: string[] = a.match(/\d+/g) ?? [];
+  const y: string[] = b.match(/\d+/g) ?? [];
+  return x.some(n => !y.includes(n)) && y.some(n => !x.includes(n));
+}
+
+const NEGATION = /\b(not|no|never|cannot|without|nu|fara)\b|\b\p{L}+n t\b/gu;
+
+/** The same words, negated on one side only. */
+function negationConflict(a: string, b: string): boolean {
+  if ((a.match(NEGATION)?.length ?? 0) === (b.match(NEGATION)?.length ?? 0)) return false;
+  const bare = (s: string) => s.replace(NEGATION, " ").replace(/\s+/g, " ").trim();
+  return titleSimilarity(bare(a), bare(b)) >= 0.8;
+}
+
+/**
+ * Signs that two titles belong to different works however many words they share.
+ * Unlike a low similarity, a translation does not produce them.
+ */
+export function titleConflict(first: string | undefined | null, second: string | undefined | null): boolean {
+  const a = normalizeTitle(String(first ?? ""));
+  const b = normalizeTitle(String(second ?? ""));
+  if (!a || !b) return false;
+  if (noticeKind(first) !== noticeKind(second)) return true;
+  const different = (x: string, y: string) => !!x && !!y && x !== y;
+  return different(editionNumber(a), editionNumber(b)) || different(partNumber(a), partNumber(b))
+    || numbersConflict(a, b) || negationConflict(a, b) || isNoticeAbout(a, b) || isNoticeAbout(b, a);
 }
 
 /**
@@ -68,6 +143,7 @@ export function titlesAgree(
   const a = normalizeTitle(String(itemTitle ?? ""));
   const b = normalizeTitle(String(recordTitle ?? ""));
   if (!a || !b) return true;
+  if (titleConflict(itemTitle, recordTitle)) return false;
   if (a === b) return true;
   // One side truncated or missing the subtitle.
   if (a.includes(b) || b.includes(a)) return true;
@@ -89,7 +165,7 @@ export function europePmcDoiQuery(doi: string): string {
 }
 
 function normalizeName(s: unknown): string {
-  return String(s ?? "").normalize("NFD").replace(/\p{M}/gu, "").toLowerCase()
+  return foldLetters(String(s ?? "").normalize("NFD").replace(/\p{M}/gu, "").toLowerCase())
     .replace(/[^\p{L}]+/gu, " ").trim();
 }
 

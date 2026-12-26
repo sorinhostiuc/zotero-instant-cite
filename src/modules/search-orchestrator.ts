@@ -26,7 +26,7 @@ const ALL_SOURCES = [
   "ECHR", "EUR-Lex", "RO-Lex", "CourtListener",
 ];
 
-const EXTERNAL_SOURCES = [
+export const EXTERNAL_SOURCES = [
   "PubMed", "EuropePMC", "CrossRef", "OpenAlex", "DOAJ", "OpenLibrary",
   "LoC", "BCUB",
   "ECHR", "EUR-Lex", "RO-Lex", "CourtListener",
