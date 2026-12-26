@@ -20,6 +20,7 @@ export function isWindows(): boolean {
 /** Word key code constants for BuildKeyCode */
 const WD_KEY: Record<string, number> = {
   Ctrl: 512,
+  Control: 512,
   Cmd: 512,
   Command: 512,
   Shift: 256,
@@ -44,27 +45,27 @@ ErrHandler:
            vbExclamation, "InstantCite"
 End Sub`;
 
-/** Map a letter to its Word key code (ASCII) */
-function letterToKeyCode(letter: string): number {
-  return letter.toUpperCase().charCodeAt(0);
+/** Word's code for a key that is not a modifier: a letter, a digit, Insert or F1 to F16 (WdKey has no more). */
+function keyToCode(key: string): number | null {
+  if (/^[a-z0-9]$/i.test(key)) return key.toUpperCase().charCodeAt(0);
+  if (/^ins(ert)?$/i.test(key)) return 45;
+  const f = Number(/^f(\d{1,2})$/i.exec(key)?.[1]);
+  return f >= 1 && f <= 16 ? 111 + f : null;
 }
 
 /**
  * Parse a shortcut string like "Ctrl+Shift+I" into BuildKeyCode args.
- * Returns array of numeric codes for PowerShell's BuildKeyCode.
+ * Returns array of numeric codes for PowerShell's BuildKeyCode, empty when any
+ * part is not known: a dropped part would bind another combination.
  */
 export function parseShortcut(shortcut: string): number[] {
   const parts = shortcut.split("+").map(s => s.trim());
-  const codes: number[] = [];
-  for (const part of parts) {
-    const upper = part.charAt(0).toUpperCase() + part.slice(1).toLowerCase();
-    if (WD_KEY[upper]) {
-      codes.push(WD_KEY[upper]);
-    } else if (part.length === 1) {
-      codes.push(letterToKeyCode(part));
-    }
-  }
-  return codes;
+  const key = keyToCode(parts.pop() ?? "");
+  const modifiers = parts.map(part => WD_KEY[part.charAt(0).toUpperCase() + part.slice(1).toLowerCase()]);
+  if (key === null || modifiers.some(code => !code)) return [];
+  // Shift with a letter is how capitals are typed
+  if (key < 112 && !modifiers.some(code => code !== WD_KEY.Shift)) return [];
+  return [...modifiers, key];
 }
 
 /** Build the PowerShell statements required by Word's by-reference COM signature. */
@@ -214,9 +215,9 @@ catch {
 }
 
 /** PowerShell script to remove the macro + shortcut from Normal.dotm */
-export function buildUninstallPsScript(resultFilePath: string): string {
+export function buildUninstallPsScript(resultFilePath: string, shortcutCodes = parseShortcut("Ctrl+Shift+I")): string {
   const resultFile = resultFilePath.replace(/\\/g, "\\\\");
-  const keyCodePowerShell = buildKeyCodePowerShell([512, 256, 73]);
+  const keyCodePowerShell = buildKeyCodePowerShell(shortcutCodes);
 
   return `
 $ErrorActionPreference = 'Stop'
@@ -245,12 +246,13 @@ try {
         }
     }
 
-    # Remove Ctrl+Shift+I binding
+    # Remove the binding, unless the user gave the keys to something else
     $word.CustomizationContext = $normal
 ${keyCodePowerShell}
     foreach ($kb in $word.KeyBindings) {
-        if ($kb.KeyCode -eq $keyCode) {
+        if ($kb.KeyCode -eq $keyCode -and $kb.Command -match 'Zotero(AddEdit|Insert)Citation|InstantCiteAddCitation') {
             $kb.Disable()
+            $found = $true
             break
         }
     }
@@ -411,7 +413,8 @@ export async function uninstallWordShortcut(): Promise<{
   try {
     const tempDir = Zotero.getTempDirectory().path;
     const resultPath = PathUtils.join(tempDir, "instantcite_word_result.txt");
-    const script = buildUninstallPsScript(resultPath);
+    const installed = parseShortcut(getPref<string>("wordShortcut") || "");
+    const script = buildUninstallPsScript(resultPath, installed.length ? installed : undefined);
     const result = await runPowerShell(script);
 
     if (result === "SUCCESS") {
