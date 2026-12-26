@@ -59,10 +59,12 @@ function keyToCode(key: string): number | null {
  * part is not known: a dropped part would bind another combination.
  */
 export function parseShortcut(shortcut: string): number[] {
-  const parts = shortcut.split("+").map(s => s.trim());
-  const key = keyToCode(parts.pop() ?? "");
-  const modifiers = parts.map(part => WD_KEY[part.charAt(0).toUpperCase() + part.slice(1).toLowerCase()]);
-  if (key === null || modifiers.some(code => !code)) return [];
+  const parts = shortcut.split("+").map(s => s.trim()).filter(Boolean);
+  const modifierOf = (part: string) => WD_KEY[part.charAt(0).toUpperCase() + part.slice(1).toLowerCase()];
+  const modifiers = parts.map(modifierOf).filter(Boolean);
+  const keys = parts.filter(part => !modifierOf(part));
+  const key = keys.length === 1 ? keyToCode(keys[0]) : null;
+  if (key === null) return [];
   // Shift with a letter is how capitals are typed
   if (key < 112 && !modifiers.some(code => code !== WD_KEY.Shift)) return [];
   return [...modifiers, key];
@@ -215,9 +217,18 @@ catch {
 }
 
 /** PowerShell script to remove the macro + shortcut from Normal.dotm */
-export function buildUninstallPsScript(resultFilePath: string, shortcutCodes = parseShortcut("Ctrl+Shift+I")): string {
+export function buildUninstallPsScript(resultFilePath: string, ...installed: number[][]): string {
   const resultFile = resultFilePath.replace(/\\/g, "\\\\");
-  const keyCodePowerShell = buildKeyCodePowerShell(shortcutCodes);
+  // The default combination too: it stays bound when another one is installed later
+  const combinations = new Map([...installed, parseShortcut("Ctrl+Shift+I")].filter(c => c.length).map(c => [c.join(), c]));
+  const removeBindings = [...combinations.values()].map(codes => `${buildKeyCodePowerShell(codes)}
+    foreach ($kb in $word.KeyBindings) {
+        if ($kb.KeyCode -eq $keyCode -and $kb.Command -match 'Zotero(AddEdit|Insert)Citation|InstantCiteAddCitation') {
+            $kb.Disable()
+            $found = $true
+            break
+        }
+    }`).join("\n");
 
   return `
 $ErrorActionPreference = 'Stop'
@@ -234,27 +245,23 @@ try {
     }
 
     $normal = $word.NormalTemplate
-    $vbProject = $normal.VBProject
-
-    # Remove InstantCite module
     $found = $false
-    foreach ($comp in $vbProject.VBComponents) {
-        if ($comp.Name -eq 'InstantCite') {
-            $vbProject.VBComponents.Remove($comp)
-            $found = $true
-            break
-        }
-    }
 
     # Remove the binding, unless the user gave the keys to something else
     $word.CustomizationContext = $normal
-${keyCodePowerShell}
-    foreach ($kb in $word.KeyBindings) {
-        if ($kb.KeyCode -eq $keyCode -and $kb.Command -match 'Zotero(AddEdit|Insert)Citation|InstantCiteAddCitation') {
-            $kb.Disable()
-            $found = $true
-            break
+${removeBindings}
+
+    # Remove the InstantCite module. Only the fallback macro has one, and Word may refuse access to it.
+    try {
+        foreach ($comp in $normal.VBProject.VBComponents) {
+            if ($comp.Name -eq 'InstantCite') {
+                $normal.VBProject.VBComponents.Remove($comp)
+                $found = $true
+                break
+            }
         }
+    } catch {
+        if (-not $found) { throw }
     }
 
     $normal.Save()
@@ -413,8 +420,7 @@ export async function uninstallWordShortcut(): Promise<{
   try {
     const tempDir = Zotero.getTempDirectory().path;
     const resultPath = PathUtils.join(tempDir, "instantcite_word_result.txt");
-    const installed = parseShortcut(getPref<string>("wordShortcut") || "");
-    const script = buildUninstallPsScript(resultPath, installed.length ? installed : undefined);
+    const script = buildUninstallPsScript(resultPath, parseShortcut(getPref<string>("wordShortcut") || ""));
     const result = await runPowerShell(script);
 
     if (result === "SUCCESS") {
