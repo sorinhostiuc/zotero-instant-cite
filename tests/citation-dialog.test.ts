@@ -176,7 +176,7 @@ describe("The result that was obviously meant", () => {
   it("is added to what was selected before", async () => {
     const { doc } = await open([]);
     await find(doc, "10.1234/abc", [A]);
-    expect(await find(doc, "10.1234/abcd", [B])).toEqual(["Beta"]);
+    expect(await find(doc, "10.9999/other", [{ ...B, doi: "10.9999/other" }])).toEqual(["Beta"]);
     expect(count(doc)).toBe("2 selected");
   });
 
@@ -212,8 +212,111 @@ describe("The result that was obviously meant", () => {
     await typed(doc, "10.1234/abcd", [lib(B, 2)]);
     expect(count(doc)).toBe("1 selected");
     expect(rows(doc).map(r => r.textContent)).toEqual([expect.stringContaining("Beta")]);
+    type(doc.getElementById("search-input"), "");
     await typed(doc, "10.1234/abc", [lib(A, 1)]); // another DOI: both are wanted
     expect(count(doc)).toBe("2 selected");
+  });
+});
+
+describe("An automatic choice the user did not want", () => {
+  const A = { id: "zotero-local:1", title: "Alpha", doi: "10.1234/ab", _zoteroItemId: 1 }, B = { id: "zotero-local:2", title: "Beta", doi: "10.1234/abc", _zoteroItemId: 2 };
+  const full = (p: any) => ({ authors: [], year: 2020, isOpenAccess: false, sources: ["Zotero"], ...p });
+  const answer = (papers: any[]) => ({ papers: papers.map(full), totalCount: papers.length, sourceCounts: {}, searchTimeMs: 1, errors: [] }) as any;
+  const chosen = (doc: Document) => doc.getElementById("citation-details-panel")!.style.display === "none" ? [] : rows(doc).map(r => r.querySelector(".citation-detail-title")!.textContent);
+  const press = (doc: Document) => (doc.getElementById("search-btn") as any).click();
+  async function go(doc: Document, query: string, papers: any[]) {
+    vi.mocked(orchestrateSearch).mockResolvedValueOnce(answer(papers));
+    type(doc.getElementById("search-input"), query); press(doc); await tick();
+  }
+  function hold() {
+    let release: any;
+    vi.mocked(orchestrateSearch).mockImplementationOnce(() => new Promise(r => { release = r; }));
+    return async (papers: any[]) => { release(answer(papers)); await tick(); };
+  }
+
+  it("a co-author's reference already in the citation is not added again", async () => {
+    const item: any = clone(embedded("X")); item.itemData.DOI = "10.1234/ab";
+    const { doc } = await open([item]);
+    await go(doc, "10.1234/ab", [A]);
+    expect(rows(doc)).toHaveLength(1);
+  });
+
+  it("goes when the DOI is typed on while its card is off the screen", async () => {
+    const { doc } = await open([]);
+    await go(doc, "10.1234/ab", [A]);
+    expect(chosen(doc)).toEqual(["Alpha"]);
+    const release = hold(); press(doc);
+    type(doc.getElementById("search-input"), "10.1234/abc");
+    expect(chosen(doc)).toEqual([]);
+    await release([A]);
+    expect(chosen(doc)).toEqual([]);
+  });
+
+  it("goes when the DOI is corrected, stays when another one is searched for", async () => {
+    const { doc } = await open([]);
+    await go(doc, "10.1234/ab", [A]);
+    for (const t of ["10.1234/a", "10.1234/ac"]) type(doc.getElementById("search-input"), t);
+    await go(doc, "10.1234/ac", [{ ...B, doi: "10.1234/ac" }]);
+    expect(chosen(doc)).toEqual(["Beta"]);
+    await go(doc, "10.9999/other", [{ id: "o", title: "Other", doi: "10.9999/other" }]);
+    expect(chosen(doc)).toEqual(["Beta", "Other"]);
+  });
+
+  it("goes when a text search is refined, stays for a search about something else or once it has a page", async () => {
+    const { doc } = await open([]);
+    await go(doc, "sepsis", [A]);
+    await go(doc, "sepsis biofilm", [B]);
+    expect(chosen(doc)).toEqual(["Beta"]);
+    await go(doc, "forensic autopsy", [A]);
+    expect(chosen(doc)).toEqual(["Beta", "Alpha"]);
+    type(rows(doc)[1].querySelector(".locator-input"), "12");
+    await go(doc, "forensic autopsy law", [{ id: "c", title: "Gamma" }]);
+    expect(chosen(doc)).toEqual(["Beta", "Alpha", "Gamma"]);
+  });
+
+  it("leaves the user in the field being typed in", async () => {
+    const { doc } = await open([{ id: 1 }]);
+    const release = hold(); (doc.getElementById("search-input") as any).value = "beta"; press(doc);
+    const field = rows(doc)[0].querySelector(".locator-input") as HTMLInputElement;
+    field.focus(); type(field, "12"); field.setSelectionRange(1, 1);
+    await release([{ id: "b", title: "Beta" }]);
+    expect(rows(doc)).toHaveLength(2);
+    const now = rows(doc)[0].querySelector(".locator-input") as HTMLInputElement;
+    expect(doc.activeElement).toBe(now);
+    expect([now.value, now.selectionStart]).toEqual(["12", 1]);
+  });
+
+  it("is not made after the user unticked it, for one result among filtered ones, or for another DOI", async () => {
+    const { doc } = await open([]);
+    await go(doc, "alpha", [A]);
+    const release = hold(); press(doc);
+    // Partial results are on screen while the search runs
+    vi.mocked(orchestrateSearch).mock.calls.at(-1)![1]!({ ...answer([A]), pending: ["PubMed"] } as any);
+    box(doc.querySelector("#results-container .result-card")!).click();
+    await release([A]);
+    expect(chosen(doc)).toEqual([]);
+    (doc.getElementById("year-from") as any).value = "2020";
+    await go(doc, "beta", [B, { id: "old", title: "Old", year: 1990 }]);
+    expect(chosen(doc)).toEqual([]);
+    (doc.getElementById("adv-author") as any).value = "Pop";
+    await go(doc, "10.7777/none", [B]);
+    expect(chosen(doc)).toEqual([]);
+  });
+
+  it("is not made for a book ticked under another result id", async () => {
+    const { doc } = await open([]);
+    const [first] = await search(doc, [{ id: "bcub:1", title: "Book", isbn: "978-3-16-148410-0" }, { id: "x", title: "Other" }]);
+    box(first).click();
+    await go(doc, "9783161484100", [{ id: "ol:1", title: "Book", isbn: "9783161484100" }]);
+    expect(chosen(doc)).toEqual(["Book"]);
+  });
+
+  it("does not make Word ask about a standalone search", async () => {
+    openSearchDialog(); await tick();
+    const win = windows[0]; win.dispatchEvent(new win.Event("load")); await tick();
+    await go(win.document, "alpha", [A]);
+    expect(win.document.getElementById("selection-count").textContent).toBe("1 selected");
+    expect(prepareSearchDialogForPendingCitation()).toBe(true);
   });
 });
 

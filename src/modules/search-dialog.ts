@@ -30,7 +30,7 @@ import { ADVANCED_FIELD_IDS, clearAdvancedFields, resetCitationDialogSurface } f
 import { hasAdvancedFields, parseYearRange } from "./utils/advanced-search";
 import { sortByProvenance } from "./utils/document-priority";
 import { sameDoi } from "./utils/doi";
-import { detectQueryType } from "./utils/query-detector";
+import { detectQueryType, normalizeISBN } from "./utils/query-detector";
 import type { AdvancedFields, AdvancedItemType, SearchOptions, PaperResult } from "./api/types";
 
 /** Per-citation properties (locator, prefix, suffix, etc.) */
@@ -45,8 +45,13 @@ interface CitationProps {
 /** Cards the current filters leave on screen, for the counter */
 let shownCount = 0;
 let shownPapers: PaperResult[] = [];
-/** The library item ticked for a DOI still in the search box, which may turn out to be the start of a longer one */
-let typedPick: { query: string; id: string } | null = null;
+/**
+ * The last result ticked for the user and not touched since. `text` follows
+ * the search box while a DOI is being edited; `words` are those of a text search.
+ */
+let autoPick: { id: string; text: string; doi?: string; words?: string[] } | null = null;
+/** Unticked by the user while this search text stands: not ticked again for them */
+let declined: PaperResult[] = [];
 let currentResults: OrchestratedResult | null = null;
 let selectedPapers: Map<string, PaperResult> = new Map();
 let citationPropsMap: Map<string, CitationProps> = new Map();
@@ -278,6 +283,8 @@ function resetDialogAfterSuccessfulCitation(win: Window) {
 function keepsStandaloneSelection(): boolean {
   const win = getPersistentDialogWindow();
   if (!win || !(win as any)._instantCiteInitialized || integrationCancelCb || selectedPapers.size === 0) return false;
+  // Nothing the user chose
+  if (selectedPapers.size === 1 && autoPick && selectedPapers.has(autoPick.id)) return false;
 
   const count = selectedPapers.size + (selectedPapers.size === 1 ? " selected reference" : " selected references");
   let discard = false;
@@ -430,6 +437,8 @@ function initDialogEvents(win: Window) {
   citationPropsMap = new Map();
   originalCitationItems = new Map();
   activeFilter = "all";
+  autoPick = null;
+  declined = [];
   isFullSearchDone = false;
   if (localSearchTimer) { clearTimeout(localSearchTimer); localSearchTimer = null; }
   if (documentItemIdsLoadTimer) { clearTimeout(documentItemIdsLoadTimer); documentItemIdsLoadTimer = null; }
@@ -481,7 +490,8 @@ function initDialogEvents(win: Window) {
     isFullSearchDone = false; // New typing resets full search state
     fullSearchSeq++;
     hideLoading(doc); // the results of a search under way will not be shown
-    dropTypedPick(doc, searchInput.value.trim());
+    declined = [];
+    followTyping(doc, searchInput.value.trim());
     clearRefusal(doc);
     if (!isLocalSearchEnabled()) return; // Disabled in settings
     if (localSearchTimer) clearTimeout(localSearchTimer);
@@ -1022,6 +1032,9 @@ function createDocumentReferenceCard(doc: Document, paperKey: string, citItem: R
     year: parseInt(year.match(/\b\d{4}\b/)?.[0] || "0", 10),
     isOpenAccess: false,
     sources: [],
+    doi: data.DOI ? String(data.DOI) : undefined,
+    pmid: data.PMID ? String(data.PMID) : undefined,
+    isbn: data.ISBN ? String(data.ISBN) : undefined,
     _documentReference: true,
   } as any);
   return card;
@@ -1839,7 +1852,7 @@ async function performLocalSearch(win: Window) {
       if (el) {
         el.textContent = localResult.results.length + " from My Library — press Search for online results";
       }
-      selectObviousResult(doc, query, true);
+      selectObviousResult(doc, query, undefined, true);
     }
   } catch (err) {
     // Silent fail for local search — user hasn't explicitly requested it
@@ -1881,7 +1894,7 @@ function setupAdvancedSearch(win: Window) {
       if ((e as KeyboardEvent).key === "Enter") performFullSearch(win);
     });
     el?.addEventListener("input", refreshToggle);
-    el?.addEventListener("input", () => clearRefusal(doc));
+    el?.addEventListener("input", () => { clearRefusal(doc); declined = []; });
     el?.addEventListener("change", refreshToggle);
   }
 
@@ -1910,7 +1923,7 @@ function readAdvancedFields(doc: Document): {
   };
 }
 
-async function performFullSearch(win: Window) {
+async function performFullSearch(win: Window, autoSelect = true) {
   const doc = win.document;
   const query = (doc.getElementById("search-input") as HTMLInputElement)?.value?.trim() ?? "";
   const advanced = readAdvancedFields(doc);
@@ -1987,7 +2000,7 @@ async function performFullSearch(win: Window) {
         el.textContent = shownCount + " found in My Library \u2014 " + timeStr;
       }
     }
-    if (!win.closed) selectObviousResult(doc, f?.identifier || query, false);
+    if (!win.closed && autoSelect) selectObviousResult(doc, query, f);
   } catch (err) {
     if (seq !== fullSearchSeq || win.closed) return;
     clearResults(doc);
@@ -2145,44 +2158,105 @@ function renderCurrentResults(doc: Document) {
   applyFiltersAndRender(doc);
 }
 
-const resultBox = (doc: Document, id: string) =>
-  Array.from(doc.querySelectorAll("#results-container .result-card"))
-    .find(card => (card as HTMLElement).dataset.paperId === id)
-    ?.querySelector(".result-checkbox") as HTMLInputElement | null | undefined;
-
-/**
- * Tick the result the user can only have meant: the work with the DOI searched
- * for, or the single result of a finished search. While typing, a DOI only.
- */
-function selectObviousResult(doc: Document, query: string, typing: boolean) {
-  // What is being cited, added, merged or edited must not change underneath
-  if (citingIO || adding || doc.querySelector(".edit-overlay")) return;
-
-  const detected = detectQueryType(query);
-  let pick = detected.type === "DOI" ? shownPapers.find(p => sameDoi(p.doi, detected.value)) : undefined;
-  // After a DOI nobody knows, the list comes from a text search
-  if (!pick && !typing && shownPapers.length === 1 && !currentResults?.doiFallback) pick = shownPapers[0];
-  if (!typing) typedPick = null;
-  if (!pick) return;
-
-  const itemId = (pick as any)._zoteroItemId;
-  for (const paper of selectedPapers.values()) {
-    if (paper.id === pick.id || sameDoi(paper.doi, pick.doi) || (itemId && (paper as any)._zoteroItemId === itemId)) return;
-  }
-  const box = resultBox(doc, pick.id);
-  if (!box || box.checked) return;
-  box.click();
-  if (typing) typedPick = { query, id: pick.id };
+/** The same work under another result id; a doubt only means that nothing is ticked */
+function sameWork(a: PaperResult, b: PaperResult): boolean {
+  const itemId = (a as any)._zoteroItemId;
+  const isbn = normalizeISBN(a.isbn ?? "");
+  return a.id === b.id || (!!itemId && itemId === (b as any)._zoteroItemId) || sameDoi(a.doi, b.doi) ||
+    (!!a.pmid && a.pmid === b.pmid) || (!!isbn && isbn === normalizeISBN(b.isbn ?? ""));
 }
 
-/** The DOI went on being typed, so the item ticked for its beginning was not the one meant */
-function dropTypedPick(doc: Document, query: string) {
-  if (!typedPick || query === typedPick.query) return;
-  const { query: before, id } = typedPick;
-  typedPick = null;
-  if (!query.startsWith(before) || !selectedPapers.has(id)) return;
-  const box = resultBox(doc, id);
-  if (box?.checked) box.click();
+const doiOf = (text: string): string | undefined => {
+  const detected = detectQueryType(text);
+  return detected.type === "DOI" ? detected.value : undefined;
+};
+
+const wordsOf = (text: string) => text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+
+const isEditOf = (a: string, b: string) => !!a && !!b && (a.startsWith(b) || b.startsWith(a));
+
+/**
+ * Tick the result the user can only have meant: the work with exactly the DOI
+ * searched for, or the only result a finished search found. While typing, a
+ * DOI only.
+ */
+function selectObviousResult(doc: Document, query: string, fields?: AdvancedFields, typing = false) {
+  // What is being cited, added, merged or edited must not change underneath
+  if (citingIO || adding || preparingMerge === doc ||
+    doc.querySelector(".edit-overlay, #instantcite-autoupdate-overlay")) return;
+
+  const text = fields?.identifier || query;
+  const doi = doiOf(text);
+  const words = doi ? undefined : wordsOf([text, fields?.title, fields?.author].filter(Boolean).join(" "));
+  dropSupersededPick(doc, fields?.identifier ? "" : query, doi, words);
+
+  let pick: PaperResult | undefined;
+  if (doi) pick = shownPapers.find(p => sameDoi(p.doi, doi));
+  else if (!typing && currentResults?.papers.length === 1) pick = shownPapers[0];
+  if (!pick || [...selectedPapers.values(), ...declined].some(p => sameWork(p, pick!))) return;
+
+  autoPick = { id: pick.id, text: fields?.identifier ? "" : query, doi, words };
+  setTicked(doc, pick.id, pick);
+}
+
+/** A corrected DOI or a refined text search replaces what was ticked for the one before; another search adds to it. */
+function dropSupersededPick(doc: Document, query: string, doi?: string, words?: string[]) {
+  const pick = autoPick;
+  if (!pick) return;
+  const replaced = pick.doi
+    ? !!doi && !sameDoi(doi, pick.doi) && isEditOf(query, pick.text)
+    : !!words && !!pick.words &&
+      (words.every(w => pick.words!.includes(w)) || pick.words.every(w => words.includes(w)));
+  if (replaced) dropPick(doc);
+}
+
+/** Typing on after a DOI: the item ticked for its beginning was not the one meant */
+function followTyping(doc: Document, text: string) {
+  if (!autoPick?.doi || text === autoPick.text) return;
+  if (!isEditOf(text, autoPick.text)) {
+    autoPick.text = ""; // Another search, which adds to the selection
+    return;
+  }
+  const longer = text.length > autoPick.text.length;
+  autoPick.text = text;
+  const doi = doiOf(text);
+  if (longer && doi && !sameDoi(doi, autoPick.doi)) dropPick(doc);
+}
+
+/** Untick the last automatic choice, unless the user gave it a page or other details */
+function dropPick(doc: Document) {
+  const id = autoPick?.id;
+  autoPick = null;
+  if (id && selectedPapers.has(id) && !occurrenceSignature(id)) setTicked(doc, id);
+}
+
+/** Select a result, or without `paper` unselect it, also when its card is not on screen */
+function setTicked(doc: Document, id: string, paper?: PaperResult) {
+  if (paper) selectedPapers.set(id, paper);
+  else selectedPapers.delete(id);
+  const card = Array.from(doc.querySelectorAll("#results-container .result-card"))
+    .find(c => (c as HTMLElement).dataset.paperId === id);
+  const box = card?.querySelector(".result-checkbox") as HTMLInputElement | null | undefined;
+  if (box) box.checked = !!paper;
+  card?.classList.toggle("selected", !!paper);
+  markCitationChanged();
+  keepDetailFocus(doc, () => updateSelectionCount(doc));
+}
+
+/** The details panel is drawn anew: leave the user in the field being typed in */
+function keepDetailFocus(doc: Document, redraw: () => void) {
+  const active = doc.activeElement as HTMLInputElement | null;
+  const row = active?.closest?.(".citation-detail-row") as HTMLElement | null | undefined;
+  const controls = (el: Element) => Array.from(el.querySelectorAll("input, select")) as HTMLInputElement[];
+  const index = row ? controls(row).indexOf(active!) : -1;
+  const range = index >= 0 && active!.type === "text" ? [active!.selectionStart, active!.selectionEnd] : null;
+  redraw();
+  if (!row || index < 0) return;
+  const same = (Array.from(doc.querySelectorAll(".citation-detail-row")) as HTMLElement[])
+    .find(r => r.dataset.paperKey === row.dataset.paperKey);
+  const field = same && controls(same)[index];
+  field?.focus();
+  if (field && range) field.setSelectionRange(range[0], range[1]);
 }
 
 function createSelectHandler(doc: Document) {
@@ -2191,7 +2265,9 @@ function createSelectHandler(doc: Document) {
       selectedPapers.set(paper.id, paper);
     } else {
       selectedPapers.delete(paper.id);
+      declined.push(paper);
     }
+    if (autoPick?.id === paper.id) autoPick = null; // The user's choice from now on
     markCitationChanged();
     updateSelectionCount(doc);
   };
@@ -2607,7 +2683,7 @@ async function handleMergeSelected(win: Window, doc: Document) {
       // (master appears once, secondaries gone from local search results).
       const searchInput = doc.getElementById("search-input") as HTMLInputElement | null;
       if (searchInput && searchInput.value.trim()) {
-        performFullSearch(win);
+        performFullSearch(win, false); // What the merge left selected is what counts
       }
     },
   });
@@ -2865,6 +2941,7 @@ function renderCitationDetailsPanel(doc: Document) {
     row.addEventListener("change", markCitationChanged);
 
     // Paper title (truncated)
+    row.dataset.paperKey = key;
     const titleSpan = doc.createElement("span");
     titleSpan.className = "citation-detail-title";
     titleSpan.textContent = paper.title || "Untitled";
