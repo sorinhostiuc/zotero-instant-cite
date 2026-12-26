@@ -98,7 +98,7 @@ function parseHUDOCResults(data: HUDOCResponse): PaperResult[] {
       year,
       journal,
       abstract: abstractParts.join("\n") || undefined,
-      citationCount: importance <= 2 ? 100 : 0, // Boost key cases in ranking
+      keyCase: importance <= 2,
       isOpenAccess: true,
       sources: ["ECHR"],
       // Legal fields

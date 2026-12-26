@@ -162,6 +162,7 @@ export function scoreRelevance(paper: PaperResult, query: string): number {
   }
 
   // ── 6. Citation count boost (logarithmic, capped) ──
+  if (paper.keyCase) score += 6;
   if (paper.citationCount && paper.citationCount > 0) {
     score += Math.min(Math.log10(paper.citationCount + 1) * 3, 12);
   }

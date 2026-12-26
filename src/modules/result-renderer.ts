@@ -3,7 +3,7 @@ import { canFetchAbstract, fetchAbstract, noAbstractMessage } from "./api/abstra
 import { askFrom, SourceAccess } from "./source-consent";
 
 type SelectCallback = (paper: PaperResult, selected: boolean) => void;
-type ActionCallback = (paper: PaperResult, action: "addLibrary" | "addCite" | "downloadPdf" | "edit" | "autoUpdate" | "openBrowser", card?: HTMLElement) => void;
+type ActionCallback = (paper: PaperResult, action: "addLibrary" | "addCite" | "downloadPdf" | "edit" | "autoUpdate" | "openBrowser", card?: HTMLElement) => unknown;
 
 export function renderResults(
   doc: Document,
@@ -15,6 +15,7 @@ export function renderResults(
 ) {
   const container = doc.getElementById("results-container");
   if (!container) return;
+  const kept = keepCardState(container);
   container.textContent = "";
 
   if (papers.length === 0) {
@@ -27,8 +28,34 @@ export function renderResults(
 
   for (const paper of papers) {
     const isInDocument = docItemIds ? docItemIds.has((paper as any)._zoteroItemId) : false;
-    container.appendChild(createResultCard(doc, paper, onSelect, onAction, selectedIds.has(paper.id), isInDocument));
+    container.appendChild(createResultCard(doc, paper, onSelect, onAction, selectedIds.has(paper.id), isInDocument, kept.panels.get(paper.id)));
   }
+  kept.restoreFocus();
+}
+
+const cardOf = (container: HTMLElement, id: string) =>
+  Array.from(container.children).find(c => (c as HTMLElement).dataset.paperId === id) as HTMLElement | undefined;
+
+/** What a redraw would lose: the abstract panels, also one still loading, and the control that has the focus. */
+function keepCardState(container: HTMLElement) {
+  const panels = new Map<string, HTMLElement>();
+  for (const card of Array.from(container.children) as HTMLElement[]) {
+    const panel = card.querySelector(".result-abstract") as HTMLElement | null;
+    if (panel && card.dataset.paperId) panels.set(card.dataset.paperId, panel);
+  }
+  const focused = container.ownerDocument.activeElement as HTMLElement | null;
+  const id = focused && container.contains(focused)
+    ? (focused.closest(".result-card") as HTMLElement | null)?.dataset.paperId : undefined;
+  const label = focused?.classList.contains("action-btn") ? focused.textContent : null;
+  return {
+    panels,
+    restoreFocus() {
+      const card = id === undefined ? undefined : cardOf(container, id);
+      const control = card && ((label !== null && Array.from(card.querySelectorAll(".action-btn")).find(b => b.textContent === label))
+        || card.querySelector(".result-checkbox"));
+      (control as HTMLElement | undefined)?.focus({ preventScroll: true });
+    },
+  };
 }
 
 function createResultCard(
@@ -38,8 +65,10 @@ function createResultCard(
   onAction: ActionCallback,
   isSelected: boolean,
   isInDocument = false,
+  keptPanel?: HTMLElement,
 ): HTMLElement {
   const card = doc.createElement("div");
+  card.dataset.paperId = paper.id;
   card.className = "result-card" + (isSelected ? " selected" : "");
 
   // Checkbox
@@ -139,9 +168,7 @@ function createResultCard(
 
   actions.appendChild(makeBtn(doc, "Add to Library", (e) => {
     e.stopPropagation();
-    onAction(paper, "addLibrary", card);
-    (e.target as HTMLElement).textContent = "Added!";
-    (e.target as HTMLElement).style.color = "#388e3c";
+    void showAdded(e.target as HTMLElement, () => onAction(paper, "addLibrary", card));
   }));
 
   actions.appendChild(makeBtn(doc, "Edit", (e) => {
@@ -176,12 +203,14 @@ function createResultCard(
 
   // Abstract on demand: nothing is fetched until the button is clicked
   if (canFetchAbstract(paper)) {
-    const panel = doc.createElement("div");
-    panel.className = "result-abstract";
-    panel.hidden = true;
-    // Selecting text in the abstract must not toggle the card
-    panel.addEventListener("click", (e) => e.stopPropagation());
-    actions.appendChild(makeBtn(doc, "Abstract", (e) => {
+    const panel = keptPanel ?? doc.createElement("div");
+    if (!keptPanel) {
+      panel.className = "result-abstract";
+      panel.hidden = true;
+      // Selecting text in the abstract must not toggle the card
+      panel.addEventListener("click", (e) => e.stopPropagation());
+    }
+    actions.appendChild(makeBtn(doc, panel.hidden ? "Abstract" : "Hide abstract", (e) => {
       e.stopPropagation();
       toggleAbstract(paper, panel, e.target as HTMLElement);
     }));
@@ -202,6 +231,16 @@ function createResultCard(
 
   card.appendChild(content);
   return card;
+}
+
+/** "Added!" only once the paper is saved; a failure can be tried again. */
+async function showAdded(btn: HTMLElement, add: () => unknown) {
+  if (btn.dataset.busy) return;
+  btn.dataset.busy = "1";
+  const added = await Promise.resolve().then(add).catch(() => false);
+  delete btn.dataset.busy;
+  btn.textContent = added === false ? "1 paper not added. Retry" : "Added!";
+  btn.style.color = added === false ? "#d32f2f" : "#388e3c";
 }
 
 async function toggleAbstract(paper: PaperResult, panel: HTMLElement, btn: HTMLElement) {
@@ -263,7 +302,10 @@ export function showLoading(doc: Document) {
   c.appendChild(wrap);
 }
 
-export function hideLoading(_doc: Document) {}
+/** The search is over or was given up: results already on screen stay. */
+export function hideLoading(doc: Document) {
+  doc.querySelector("#results-container > .loading")?.remove();
+}
 
 export function updateSourceTabs(doc: Document, counts: Record<string, number>, total: number) {
   const allBadge = doc.querySelector('.tab[data-source="all"] .badge');

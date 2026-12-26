@@ -474,6 +474,7 @@ function initDialogEvents(win: Window) {
   searchInput?.addEventListener("input", () => {
     isFullSearchDone = false; // New typing resets full search state
     fullSearchSeq++;
+    hideLoading(doc); // the results of a search under way will not be shown
     clearRefusal(doc);
     if (!isLocalSearchEnabled()) return; // Disabled in settings
     if (localSearchTimer) clearTimeout(localSearchTimer);
@@ -1979,7 +1980,8 @@ async function performFullSearch(win: Window) {
     clearResults(doc);
     showError(doc, err instanceof Error ? err.message : "Search failed");
   } finally {
-    hideLoading(doc);
+    // A newer search has its own indicator
+    if (seq === fullSearchSeq) hideLoading(doc);
   }
 }
 
@@ -2143,7 +2145,7 @@ function createSelectHandler(doc: Document) {
 
 function onCardAction(paper: PaperResult, action: "addLibrary" | "addCite" | "downloadPdf" | "edit" | "autoUpdate" | "openBrowser", card?: HTMLElement) {
   if (action === "addLibrary") {
-    addSingleToLibrary(paper, card?.ownerDocument.defaultView ?? null);
+    return addSingleToLibrary(paper, card?.ownerDocument.defaultView ?? null);
   } else if (action === "downloadPdf") {
     downloadPdfForPaper(paper, card);
   } else if (action === "openBrowser") {
@@ -2187,14 +2189,17 @@ async function offerAuthors(win: Window | null, fills: ItemPlan[], wanted = () =
   }
 }
 
-async function addSingleToLibrary(paper: PaperResult, win: Window | null) {
+/** Whether the paper was saved. The question about missing authors comes after that. */
+async function addSingleToLibrary(paper: PaperResult, win: Window | null): Promise<boolean> {
   try {
     const fills: ItemPlan[] = [];
     await addToZotero(paper, false, fills);
-    await offerAuthors(win, fills);
     Zotero.log("[InstantCite] Added to library: " + paper.title);
+    void offerAuthors(win, fills);
+    return true;
   } catch (err) {
     Zotero.log("[InstantCite] Error adding paper: " + err);
+    return false;
   }
 }
 

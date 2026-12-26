@@ -37,6 +37,8 @@ export interface PaperResult {
   isbn?: string;
   abstract?: string;
   citationCount?: number;
+  /** A case its court marks as important: ranked higher, not a number of citations */
+  keyCase?: boolean;
   isOpenAccess: boolean;
   pdfUrl?: string;
   sources: string[];            // Which APIs returned this paper

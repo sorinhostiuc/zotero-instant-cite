@@ -18,4 +18,10 @@ describe("court databases mark the court as an institution", () => {
     const [paper] = (await searchECHR({ query: "a b" })).results;
     expect(paper.authors).toEqual([{ name: "European Court of Human Rights", isCorporate: true }]);
   });
+
+  it("HUDOC importance is a rank, not a number of citations", async () => {
+    vi.mocked(fetchJSON).mockResolvedValue({ resultcount: 2, results: ["1", "3"].map(importance => ({ columns: { itemid: importance, docname: "A v. B", importance } })) });
+    const papers = (await searchECHR({ query: "a b" })).results;
+    expect(papers.map(p => [p.citationCount, p.keyCase])).toEqual([[undefined, true], [undefined, false]]);
+  });
 });
