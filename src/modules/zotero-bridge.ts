@@ -2,7 +2,7 @@ import { creatorsOf, planFor, type ItemPlan } from "./change-journal";
 import { isbnCores } from "./update-plan";
 import { isbnForms } from "./utils/isbn";
 import { otherEdition } from "./utils/deduplicator";
-import { normalizeTitle, sameDoi, titleConflict, titlesAgree } from "./utils/doi";
+import { normalizeTitle, sameDoi, sameTitle, titleConflict, titlesAgree, volumeName } from "./utils/doi";
 import type { PaperResult } from "./api/types";
 import { certainMatch, contradicts, factsOf, titleMatchIsSameWork } from "./utils/match";
 import { isAutoDownloadPDF } from "./preferences";
@@ -403,30 +403,25 @@ function hasPDFAttachment(item: Zotero.Item): boolean {
   return false;
 }
 
-function sameText(a: string, b: string): boolean {
-  return (a || "").trim().toLowerCase() === (b || "").trim().toLowerCase();
-}
-
 /** Same title is not the same work: authors, year, edition and identifiers decide. */
 function isDifferentWork(item: Zotero.Item, paper: PaperResult): boolean {
   const own = factsOf(item);
-  if (own.itemType === "book" && own.volume && paper.volume && String(own.volume) !== String(paper.volume)) return true;
+  if (own.itemType === "book" && own.volume && paper.volume && volumeName(own.volume) !== volumeName(paper.volume)) return true;
   return !titleMatchIsSameWork(own,
     { ...paper, itemType: paper.zoteroJSON?.itemType || paper.itemType, edition: paper.zoteroJSON?.edition });
 }
 
-/** Types an ISBN names as a whole; anything else carries the ISBN of the volume it is in */
-const WHOLE_TYPES = ["book", "thesis", "report"];
-
-/** An ISBN is shared by the parts of a volume and by the volumes of a set: type, title, volume and year must agree too. */
+/**
+ * An ISBN is shared by the parts of a volume, the volumes of a set and the books of a package:
+ * the type, the whole title, the volume and the year must be the same too.
+ */
 function isSameByIsbn(item: Zotero.Item, paper: PaperResult): boolean {
   const own = factsOf(item);
   const itemType = paper.zoteroJSON?.itemType || paper.itemType || "book";
-  if (own.itemType !== itemType || !own.title || !paper.title) return false;
+  if (own.itemType !== itemType || !sameTitle(own.title, paper.title)) return false;
   if (own.doi && paper.doi && !sameDoi(own.doi, paper.doi)) return false;
-  if (!WHOLE_TYPES.includes(itemType)) return sameText(own.title, paper.title);
-  return titlesAgree(own.title, paper.title) && String(own.volume || "") === String(paper.volume || "")
-    && !otherEdition(own, { ...paper, itemType });
+  return itemType !== "book"
+    || (volumeName(own.volume) === volumeName(paper.volume) && !otherEdition(own, { ...paper, itemType }));
 }
 
 /** Attachments and notes can carry the same title or identifier; none of them is a reference. */

@@ -462,6 +462,7 @@ describe("An automatic choice the user did not want", () => {
     await go(doc, "alpha", [{ ...A, conflicting: true }]);
     const book = { id: "e1", title: "Handbook", isbn: "9783161484100", itemType: "book", year: 1990 };
     await go(doc, "9783161484100", [{ ...book, _zoteroItemId: 9 }, { ...book, id: "e2", year: 2020 }]);
+    await go(doc, "9783161484100", [{ ...book, title: "Handbook: Toxicology" }, { ...book, id: "e2", title: "Handbook: Pathology" }]);
     await go(doc, "9783161484100", [{ ...book, volume: "1", isbn: "9783161484100 9780306406157" }]);
     expect(chosen(doc)).toEqual([]);
   });

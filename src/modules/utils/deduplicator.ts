@@ -1,5 +1,5 @@
 import { getPaperZoteroItemId } from "./document-priority";
-import { authorsAgree, noticeKind, titlesAgree } from "./doi";
+import { authorsAgree, doiRecordsDiffer, noticeKind, titlesAgree, volumeName } from "./doi";
 import { normalizeForSearch } from "./text-normalizer";
 import type { PaperResult } from "../api/types";
 import { isLegislativeReference, parseLegislativeReference } from "./legislative-detector";
@@ -124,7 +124,9 @@ function mergePapers(a: PaperResult, b: PaperResult): PaperResult {
   merged.citationCount = Math.max(a.citationCount ?? 0, b.citationCount ?? 0);
   merged.isOpenAccess = a.isOpenAccess || b.isOpenAccess;
   merged.sources = [...new Set([...a.sources, ...b.sources])];
-  if (!titlesAgree(a.title, b.title) || otherEdition(a, b)) merged.conflicting = true;
+  // One DOI is one edition, whatever year each source gives
+  if (a.doi && b.doi ? doiRecordsDiffer(a, b) || otherEdition({ ...a, year: 0 }, b)
+    : !titlesAgree(a.title, b.title) || otherEdition(a, b)) merged.conflicting = true;
 
   // Preserve Zotero item ID if either paper has one (already in library)
   const zoteroId = (a as any)._zoteroItemId ?? (b as any)._zoteroItemId;
@@ -139,7 +141,7 @@ export function otherEdition(a: Edition, b: Edition): boolean {
   const types = [a.itemType, b.itemType];
   if (!types.includes("book")) return false;
   if (types.includes("bookSection")) return true;
-  if (a.volume && b.volume && a.volume !== b.volume) return true;
+  if (a.volume && b.volume && volumeName(a.volume) !== volumeName(b.volume)) return true;
   return !a.yearOfWork && !b.yearOfWork && a.year > 0 && b.year > 0 && Math.abs(a.year - b.year) > 1;
 }
 

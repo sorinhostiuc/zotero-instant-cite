@@ -32,6 +32,16 @@ describe("deduplicateResults", () => {
     expect(of("book", "book")).toBeUndefined();
   });
 
+  it("doubts one DOI only when the works look different", () => {
+    const who = [{ name: "Ana Pop", lastName: "Pop" }], other = [{ name: "Dan Ionescu", lastName: "Ionescu" }];
+    const doubt = (a: any, b: any) => deduplicateResults([a, b].map((p, i) => makePaper({ id: "r" + i, doi: "10.1234/x", year: 2015, authors: who, ...p })))[0].conflicting;
+    expect(doubt({ title: "CO2 in blood" }, { title: "CO<sub>2</sub> in blood" })).toBeUndefined();
+    expect(doubt({ title: "Traumatismele craniene la copii" }, { title: "[Head injuries in children]." })).toBeUndefined();
+    expect(doubt({ itemType: "book", title: "Handbook" }, { itemType: "book", title: "Handbook", year: 2018 })).toBeUndefined();
+    expect(doubt({ title: "Alpha work" }, { title: "Zymurgy investigation", authors: other })).toBe(true);
+    expect(doubt({ title: "Atlas, volume 1" }, { title: "Atlas, volume 2" })).toBe(true);
+  });
+
   it("should normalize DOI case", () => {
     const papers = [
       makePaper({ id: "a", doi: "10.1234/TEST", sources: ["PubMed"] }),

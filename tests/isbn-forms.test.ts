@@ -43,7 +43,7 @@ describe("an ISBN as Zotero stores it", () => {
 
   it("keeps a book from being added twice, and never stands for its chapter", async () => {
     items = [field(4, "bookSection", "One chapter", "978-3-16-148410-0"), field(1, "book", "Handbook", "0-306-40615-2 978-3-16-148410-0")];
-    const paper: any = { title: "Handbook, another title form", isbn: "9783161484100", itemType: "book", authors: [], year: 2020, sources: [] };
+    const paper: any = { title: "HANDBOOK.", isbn: "9783161484100", itemType: "book", authors: [], year: 2020, sources: [] };
     expect((await findExisting(paper))?.id).toBe(1);
     items.pop();
     expect(await findExisting({ ...paper, title: "x" })).toBeNull();
@@ -65,13 +65,25 @@ describe("an ISBN as Zotero stores it", () => {
     expect(await findExisting(online("Encyclopedia of Tests"))).toBeNull();
   });
 
+  it("never stands for a set, its other volumes or a package under a title that looks alike", async () => {
+    const own = (title: string) => { items = [stored(1, "book", title, {}, "978-0-306-40615-7 978-3-16-148410-0")]; };
+    own("Handbook of forensic medicine: Toxicology");
+    expect(await findExisting(online("Handbook of forensic medicine: Pathology"))).toBeNull();
+    expect(await findExisting(online("Handbook of forensic medicine"))).toBeNull();
+    own("Handbook of forensic medicine");
+    expect(await findExisting(online("Handbook of forensic medicine. Volume 2, Pathology"))).toBeNull();
+    own("Principles of biology");
+    expect(await findExisting(online("Study guide for Principles of biology"))).toBeNull();
+    expect((await findExisting(online("Principles of Biology.")))?.id).toBe(1);
+  });
+
   it("never stands for another volume or edition", async () => {
     items = [stored(1, "book", "Handbook of tests. Volume 1, Bones", { volume: "1" })];
     expect(await findExisting(online("Handbook of tests. Volume 2, Organs"))).toBeNull();
     items = [stored(1, "book", "Handbook of tests", { volume: "1" })];
     expect(await findExisting(online("Handbook of tests: a guide"))).toBeNull();
     expect(await findExisting(online("Handbook of tests", { volume: "2" }))).toBeNull();
-    expect((await findExisting(online("Handbook of tests: a guide", { volume: "1" })))?.id).toBe(1);
+    expect((await findExisting(online("Handbook of tests", { volume: "Vol. I" })))?.id).toBe(1);
     items = [stored(1, "book", "Handbook of tests", { date: "1990" })];
     expect(await findExisting(online("Handbook of tests", { year: 2020 }))).toBeNull();
     items = [stored(1, "book", "Handbook of tests", { date: "1990" }), stored(2, "book", "Handbook of tests", { date: "2020" })];

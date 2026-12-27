@@ -29,7 +29,7 @@ import {
 import { ADVANCED_FIELD_IDS, clearAdvancedFields, resetCitationDialogSurface } from "./citation-dialog-reset";
 import { hasAdvancedFields, parseYearRange } from "./utils/advanced-search";
 import { sortByProvenance } from "./utils/document-priority";
-import { sameDoi, titlesAgree } from "./utils/doi";
+import { sameDoi, sameTitle, titlesAgree } from "./utils/doi";
 import { otherEdition } from "./utils/deduplicator";
 import { detectQueryType, normalizeISBN } from "./utils/query-detector";
 import { identifiersFromURL } from "./utils/url-identifiers";
@@ -2219,7 +2219,9 @@ function exactResult(type: string, value: string): PaperResult | undefined {
       : type === "ISBN" ? ISBN_TYPES.includes(p.itemType ?? "") && isbnsOf(p.isbn).includes(isbn)
       : p.openalexId?.toLowerCase() === value.toLowerCase());
   const best = exact.find(p => (p as any)._zoteroItemId) ?? exact[0];
-  const doubt = exact.some(p => p.conflicting || otherEdition(best, p) || !titlesAgree(best.title, p.title)
+  // Volumes and packages share an ISBN under titles that look alike
+  const agree = type === "ISBN" ? sameTitle : titlesAgree;
+  const doubt = exact.some(p => p.conflicting || otherEdition(best, p) || !agree(best.title, p.title)
     // One of the numbers of a volume can be that of the whole set
     || (type === "ISBN" && !!p.volume && isbnsOf(p.isbn).length > 1));
   return doubt ? undefined : best;
@@ -2288,7 +2290,6 @@ function noteReplacement(input: HTMLInputElement) {
 function followTyping(doc: Document, field: string) {
   const announced = replacesAll;
   replacesAll = null;
-  if (selectionInUse(doc)) return;
   const pick = autoPick;
   const text = (doc.getElementById(field) as HTMLInputElement | null)?.value.trim() ?? "";
   if (!pick?.ref || pick.field !== field || text === pick.text) return;
@@ -2300,7 +2301,8 @@ function followTyping(doc: Document, field: string) {
   pick.text = text;
   pick.edited = true;
   const { ref } = identifierOf(text);
-  if (!shortened && ref && ref !== pick.ref) dropPick(doc);
+  // Not while it is being cited: the next search sees that it was corrected
+  if (!shortened && ref && ref !== pick.ref && !selectionInUse(doc)) dropPick(doc);
 }
 
 /** Untick the last automatic choice, unless the user gave it a page or other details */

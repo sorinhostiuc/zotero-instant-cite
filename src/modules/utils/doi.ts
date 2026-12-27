@@ -97,6 +97,31 @@ function partNumber(title: string): string {
   return n && ROMAN.indexOf(n) > 0 ? String(ROMAN.indexOf(n)) : n;
 }
 
+/** "Vol. 2", "II" and "2" are one volume; other names stay as they are */
+export function volumeName(volume: unknown): string {
+  const text = normalizeTitle(String(volume ?? "")).replace(/^(vol|volume|volumul|part|partea|band|tome?) /, "");
+  return ROMAN.indexOf(text) > 0 ? String(ROMAN.indexOf(text)) : text;
+}
+
+const withoutMarkup = (title: string) => title.replace(/<\/?[a-z][^<>]*>/gi, "");
+
+/** Letter for letter the same title, but for case, accents, punctuation and markup */
+export function sameTitle(a: string | undefined, b: string | undefined): boolean {
+  const title = normalizeTitle(withoutMarkup(a ?? ""));
+  return !!title && title === normalizeTitle(withoutMarkup(b ?? ""));
+}
+
+/** Records with one DOI: may they still be of different works? A translated title alone does not say so. */
+export function doiRecordsDiffer(a: TitledRecord, b: TitledRecord): boolean {
+  const x = withoutMarkup(a.title), y = withoutMarkup(b.title);
+  if (titlesAgree(x, y)) return false;
+  if (titleConflict(x, y)) return true;
+  const named = !!a.authors?.length && !!b.authors?.length;
+  const years = !a.year || !b.year || Math.abs(a.year - b.year) <= 1;
+  return !(named && years && (authorsAgree(a.authors, b.authors) || authorsAgree(b.authors, a.authors)));
+}
+type TitledRecord = { title: string; year?: number; authors?: Array<{ name?: string; lastName?: string }> };
+
 /** Each side has a number that the other lacks: "report 2019" and "report 2020". */
 function numbersConflict(a: string, b: string): boolean {
   const x: string[] = a.match(/\d+/g) ?? [];
