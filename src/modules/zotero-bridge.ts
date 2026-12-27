@@ -1,6 +1,7 @@
 import { creatorsOf, planFor, type ItemPlan } from "./change-journal";
 import { isbnCores } from "./update-plan";
 import { isbnForms } from "./utils/isbn";
+import { otherEdition } from "./utils/deduplicator";
 import { normalizeTitle, sameDoi, titleConflict, titlesAgree } from "./utils/doi";
 import type { PaperResult } from "./api/types";
 import { certainMatch, contradicts, factsOf, titleMatchIsSameWork } from "./utils/match";
@@ -408,8 +409,24 @@ function sameText(a: string, b: string): boolean {
 
 /** Same title is not the same work: authors, year, edition and identifiers decide. */
 function isDifferentWork(item: Zotero.Item, paper: PaperResult): boolean {
-  return !titleMatchIsSameWork(factsOf(item),
+  const own = factsOf(item);
+  if (own.itemType === "book" && own.volume && paper.volume && String(own.volume) !== String(paper.volume)) return true;
+  return !titleMatchIsSameWork(own,
     { ...paper, itemType: paper.zoteroJSON?.itemType || paper.itemType, edition: paper.zoteroJSON?.edition });
+}
+
+/** Types an ISBN names as a whole; anything else carries the ISBN of the volume it is in */
+const WHOLE_TYPES = ["book", "thesis", "report"];
+
+/** An ISBN is shared by the parts of a volume and by the volumes of a set: type, title, volume and year must agree too. */
+function isSameByIsbn(item: Zotero.Item, paper: PaperResult): boolean {
+  const own = factsOf(item);
+  const itemType = paper.zoteroJSON?.itemType || paper.itemType || "book";
+  if (own.itemType !== itemType || !own.title || !paper.title) return false;
+  if (own.doi && paper.doi && !sameDoi(own.doi, paper.doi)) return false;
+  if (!WHOLE_TYPES.includes(itemType)) return sameText(own.title, paper.title);
+  return titlesAgree(own.title, paper.title) && String(own.volume || "") === String(paper.volume || "")
+    && !otherEdition(own, { ...paper, itemType });
 }
 
 /** Attachments and notes can carry the same title or identifier; none of them is a reference. */
@@ -449,17 +466,16 @@ export async function findExisting(paper: PaperResult, libraryID: number = Zoter
   }
 
   // 2. ISBN
+  const byIsbn = new Set<number>();
   for (const isbn of isbnForms(paper.isbn ?? "")) {
     const s = new Zotero.Search();
     (s as WritableSearch).libraryID = libraryID;
     s.addCondition("ISBN", "contains", isbn); // The field may hold several
-    // A chapter carries the ISBN of its book: match books with books, chapters by title.
-    const isChapter = paper.itemType === "bookSection";
-    const hit = regularItems(Zotero.Items.get(await s.search())).find(item =>
-      (item.itemType === "bookSection") === isChapter
-      && (!isChapter || sameText(item.getField("title") as string, paper.title)));
-    if (hit) return hit;
+    for (const id of await s.search()) byIsbn.add(id);
   }
+  const books = regularItems(Zotero.Items.get([...byIsbn])).filter(item => isSameByIsbn(item, paper));
+  // Several that differ among themselves: none is certain
+  if (books.length > 0 && books.every(item => !otherEdition(factsOf(books[0]), factsOf(item)))) return books[0];
 
   // 3. PMID (stored in Extra field)
   if (paper.pmid) {

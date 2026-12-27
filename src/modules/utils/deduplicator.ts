@@ -1,5 +1,5 @@
 import { getPaperZoteroItemId } from "./document-priority";
-import { authorsAgree, noticeKind } from "./doi";
+import { authorsAgree, noticeKind, titlesAgree } from "./doi";
 import { normalizeForSearch } from "./text-normalizer";
 import type { PaperResult } from "../api/types";
 import { isLegislativeReference, parseLegislativeReference } from "./legislative-detector";
@@ -124,13 +124,23 @@ function mergePapers(a: PaperResult, b: PaperResult): PaperResult {
   merged.citationCount = Math.max(a.citationCount ?? 0, b.citationCount ?? 0);
   merged.isOpenAccess = a.isOpenAccess || b.isOpenAccess;
   merged.sources = [...new Set([...a.sources, ...b.sources])];
-  const types = [a.itemType, b.itemType];
-  if (types.includes("book") && types.includes("bookSection")) merged.bookAndChapter = true;
+  if (!titlesAgree(a.title, b.title) || otherEdition(a, b)) merged.conflicting = true;
 
   // Preserve Zotero item ID if either paper has one (already in library)
   const zoteroId = (a as any)._zoteroItemId ?? (b as any)._zoteroItemId;
   if (zoteroId) merged._zoteroItemId = zoteroId;
   return merged;
+}
+
+type Edition = Pick<PaperResult, "itemType" | "volume" | "year" | "yearOfWork">;
+
+/** Of one book: a chapter and the whole, two volumes, or years too far apart for one edition */
+export function otherEdition(a: Edition, b: Edition): boolean {
+  const types = [a.itemType, b.itemType];
+  if (!types.includes("book")) return false;
+  if (types.includes("bookSection")) return true;
+  if (a.volume && b.volume && a.volume !== b.volume) return true;
+  return !a.yearOfWork && !b.yearOfWork && a.year > 0 && b.year > 0 && Math.abs(a.year - b.year) > 1;
 }
 
 /** Jaccard similarity on word bigrams — fast and good enough for title matching */

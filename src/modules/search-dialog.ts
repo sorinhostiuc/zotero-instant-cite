@@ -30,6 +30,7 @@ import { ADVANCED_FIELD_IDS, clearAdvancedFields, resetCitationDialogSurface } f
 import { hasAdvancedFields, parseYearRange } from "./utils/advanced-search";
 import { sortByProvenance } from "./utils/document-priority";
 import { sameDoi, titlesAgree } from "./utils/doi";
+import { otherEdition } from "./utils/deduplicator";
 import { detectQueryType, normalizeISBN } from "./utils/query-detector";
 import { identifiersFromURL } from "./utils/url-identifiers";
 import type { AdvancedFields, AdvancedItemType, SearchOptions, PaperResult } from "./api/types";
@@ -654,6 +655,7 @@ function initDialogEvents(win: Window) {
     if (e.defaultPrevented || doc.querySelector(".edit-overlay, #instantcite-autoupdate-overlay")) return;
     if (e.key === "Escape") closeDialog();
     if (e.ctrlKey && e.key === "Enter") {
+      e.preventDefault(); // Not also a press of the focused button
       if ((win as any)._instantCitePendingCitation && (!integrationIO || !integrationAcceptCb)) {
         Zotero.log("[InstantCite] Ctrl+Enter blocked: Word citation IO is not attached yet");
         setPendingCitationUi(doc);
@@ -2217,12 +2219,19 @@ function exactResult(type: string, value: string): PaperResult | undefined {
       : type === "ISBN" ? ISBN_TYPES.includes(p.itemType ?? "") && isbnsOf(p.isbn).includes(isbn)
       : p.openalexId?.toLowerCase() === value.toLowerCase());
   const best = exact.find(p => (p as any)._zoteroItemId) ?? exact[0];
-  const chapter = (p: PaperResult) => p.itemType === "bookSection";
-  const doubt = exact.some(p => p.bookAndChapter || chapter(p) !== chapter(best) || !titlesAgree(best.title, p.title));
+  const doubt = exact.some(p => p.conflicting || otherEdition(best, p) || !titlesAgree(best.title, p.title)
+    // One of the numbers of a volume can be that of the whole set
+    || (type === "ISBN" && !!p.volume && isbnsOf(p.isbn).length > 1));
   return doubt ? undefined : best;
 }
 
 const wordsOf = (text: string) => text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+
+/** What is being cited, added, merged or edited must not change underneath */
+function selectionInUse(doc: Document): boolean {
+  return !!citingIO || !!adding || preparingMerge === doc
+    || !!doc.querySelector(".edit-overlay, #instantcite-autoupdate-overlay");
+}
 
 /**
  * Tick the result the user can only have meant: the work with exactly the
@@ -2230,9 +2239,7 @@ const wordsOf = (text: string) => text.toLowerCase().split(/[^\p{L}\p{N}]+/u).fi
  * answered. While typing, a DOI only.
  */
 function selectObviousResult(doc: Document, query: string, fields?: AdvancedFields, typing = false) {
-  // What is being cited, added, merged or edited must not change underneath
-  if (citingIO || adding || preparingMerge === doc ||
-    doc.querySelector(".edit-overlay, #instantcite-autoupdate-overlay")) return;
+  if (selectionInUse(doc)) return;
 
   // Changed while the search ran: the results answer a question no longer asked
   if (JSON.stringify(readAdvancedFields(doc).fields) !== JSON.stringify(fields) && !typing) return;
@@ -2247,9 +2254,9 @@ function selectObviousResult(doc: Document, query: string, fields?: AdvancedFiel
   if (type && (!typing || type === "DOI")) {
     pick = exactResult(type, value);
     // The sources showed that the item ticked while typing may be another work
-    if (!pick && shownPapers.some(p => p.bookAndChapter && p.id === autoPick?.id)) dropPick(doc);
+    if (!pick && shownPapers.some(p => p.conflicting && p.id === autoPick?.id)) dropPick(doc);
   } else if (!type && !typing && currentResults?.papers.length === 1 && currentResults.errors.length === 0) {
-    pick = shownPapers[0];
+    if (!shownPapers[0]?.conflicting) pick = shownPapers[0];
   }
   if (!pick || [...selectedPapers.values(), ...declined].some(p => sameWork(p, pick!))) return;
 
@@ -2281,6 +2288,7 @@ function noteReplacement(input: HTMLInputElement) {
 function followTyping(doc: Document, field: string) {
   const announced = replacesAll;
   replacesAll = null;
+  if (selectionInUse(doc)) return;
   const pick = autoPick;
   const text = (doc.getElementById(field) as HTMLInputElement | null)?.value.trim() ?? "";
   if (!pick?.ref || pick.field !== field || text === pick.text) return;
@@ -2823,7 +2831,7 @@ async function citeSelected(
   const fills: ItemPlan[] = [];
   let failed = 0;
 
-  for (const [key, paper] of selectedPapers.entries()) {
+  for (const [key, paper] of [...selectedPapers.entries()]) {
     const props = citationPropsMap.get(key);
     const original = originalCitationItems.get(key);
 
@@ -3002,14 +3010,14 @@ function getCitationProps(key: string): CitationProps {
 /** Take a reference out of the selection, also when no search shows it any more */
 function removeSelected(doc: Document, key: string) {
   const paper = selectedPapers.get(key);
-  if (!paper) return;
+  if (!paper || selectionInUse(doc)) return;
   if (autoPick?.id === key) autoPick = null; // The user has decided about it
   declined.push(paper);
   const index = Array.from(selectedPapers.keys()).indexOf(key);
   setTicked(doc, key);
   syncExistingCards(doc);
   // The button is gone: the keyboard goes on from its neighbour
-  const buttons = doc.querySelectorAll(".citation-detail-remove");
+  const buttons = selectedPapers.size > 0 ? doc.querySelectorAll(".citation-detail-remove") : [];
   ((buttons[Math.min(index, buttons.length - 1)] ?? doc.getElementById("search-input")) as HTMLElement | null)?.focus();
 }
 

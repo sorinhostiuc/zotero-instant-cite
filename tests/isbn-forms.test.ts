@@ -48,4 +48,33 @@ describe("an ISBN as Zotero stores it", () => {
     items.pop();
     expect(await findExisting({ ...paper, title: "x" })).toBeNull();
   });
+
+  const online = (title: string, more: object = {}): any =>
+    ({ title, isbn: "9783161484100", itemType: "book", authors: [], year: 2015, sources: [], ...more });
+  const stored = (id: number, itemType: string, title: string, more: Record<string, string> = {}, ISBN = "978-3-16-148410-0") => {
+    const item = field(id, itemType, title, ISBN), get = item.getField;
+    return { ...item, getField: (f: string) => more[f] ?? get(f) };
+  };
+
+  it("never stands for another work that shares it", async () => {
+    items = [stored(1, "conferencePaper", "Bone density of saints")];
+    expect(await findExisting(online("Proceedings of Test 2015"))).toBeNull();
+    expect(await findExisting(online("Liver weights of sinners", { itemType: "conferencePaper" }))).toBeNull();
+    expect((await findExisting(online("Bone density of saints", { itemType: "conferencePaper" })))?.id).toBe(1);
+    items = [stored(2, "encyclopediaArticle", "Autopsy")];
+    expect(await findExisting(online("Encyclopedia of Tests"))).toBeNull();
+  });
+
+  it("never stands for another volume or edition", async () => {
+    items = [stored(1, "book", "Handbook of tests. Volume 1, Bones", { volume: "1" })];
+    expect(await findExisting(online("Handbook of tests. Volume 2, Organs"))).toBeNull();
+    items = [stored(1, "book", "Handbook of tests", { volume: "1" })];
+    expect(await findExisting(online("Handbook of tests: a guide"))).toBeNull();
+    expect(await findExisting(online("Handbook of tests", { volume: "2" }))).toBeNull();
+    expect((await findExisting(online("Handbook of tests: a guide", { volume: "1" })))?.id).toBe(1);
+    items = [stored(1, "book", "Handbook of tests", { date: "1990" })];
+    expect(await findExisting(online("Handbook of tests", { year: 2020 }))).toBeNull();
+    items = [stored(1, "book", "Handbook of tests", { date: "1990" }), stored(2, "book", "Handbook of tests", { date: "2020" })];
+    expect(await findExisting(online("Handbook of tests: a guide", { year: 0 }))).toBeNull();
+  });
 });

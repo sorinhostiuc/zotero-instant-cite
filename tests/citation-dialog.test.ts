@@ -413,7 +413,7 @@ describe("An automatic choice the user did not want", () => {
     await go(doc, isbn, [chapter]);
     await go(doc, isbn, [{ ...book, isbn: "9780306406157" }]);
     await go(doc, isbn, [{ ...book }, { ...book, id: "b2", title: "Something else entirely" }]);
-    await go(doc, "10.1234/ab", [{ ...A, bookAndChapter: true }]);
+    await go(doc, "10.1234/ab", [{ ...A, conflicting: true }]);
     await go(doc, "10.1234/ab", [{ ...A, itemType: "book" }, { ...A, id: "c2", _zoteroItemId: 9, itemType: "bookSection" }]);
     await go(doc, "https://doi.org/10.1234/ab", [B]);
     expect(chosen(doc)).toEqual([]);
@@ -441,6 +441,29 @@ describe("An automatic choice the user did not want", () => {
     await cite(doc);
     expect(io.citation.citationItems.map((i: any) => [i.id, i.locator])).toEqual([[1, "4"]]);
     expect(state.added).toEqual([]);
+  });
+
+  it("keeps the selection still while it is being cited, and Ctrl+Enter presses no button", async () => {
+    const { doc, io, win } = await open([{ id: 1, locator: "4" }]);
+    await go(doc, "10.1234/ab", [{ id: "crossref:a", title: "Alpha", doi: "10.1234/ab" }]);
+    let press: any;
+    win.addEventListener("keydown", (e: any) => { press = e; });
+    key(win, "Enter", true);
+    expect(press.defaultPrevented).toBe(true);
+    type(doc.getElementById("search-input"), "10.1234/ac");
+    (rows(doc)[1].querySelector(".citation-detail-remove") as any).click();
+    expect(chosen(doc)).toEqual(["First", "Alpha"]);
+    await tick();
+    expect(io.citation.citationItems.map((i: any) => i.id)).toEqual([1, 500]);
+  });
+
+  it("has nothing to tick when the records merged into one are of different works or editions", async () => {
+    const { doc } = await open([]);
+    await go(doc, "alpha", [{ ...A, conflicting: true }]);
+    const book = { id: "e1", title: "Handbook", isbn: "9783161484100", itemType: "book", year: 1990 };
+    await go(doc, "9783161484100", [{ ...book, _zoteroItemId: 9 }, { ...book, id: "e2", year: 2020 }]);
+    await go(doc, "9783161484100", [{ ...book, volume: "1", isbn: "9783161484100 9780306406157" }]);
+    expect(chosen(doc)).toEqual([]);
   });
 
   it("changes neither the document nor the library by itself", async () => {

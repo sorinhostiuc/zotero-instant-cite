@@ -26,7 +26,7 @@ describe("deduplicateResults", () => {
   });
 
   it("notes a book and a chapter that carry one DOI", () => {
-    const of = (...types: string[]) => deduplicateResults(types.map((itemType, i) => makePaper({ id: "r" + i, doi: "10.1234/book", itemType })))[0].bookAndChapter;
+    const of = (...types: string[]) => deduplicateResults(types.map((itemType, i) => makePaper({ id: "r" + i, doi: "10.1234/book", itemType })))[0].conflicting;
     expect(of("book", "bookSection")).toBe(true);
     expect(of("bookSection", "book", "book")).toBe(true);
     expect(of("book", "book")).toBeUndefined();

@@ -34,8 +34,8 @@ export interface PaperResult {
   doi?: string;
   pmid?: string;
   openalexId?: string;
-  /** Records merged by DOI disagree: one is a book, the other a chapter */
-  bookAndChapter?: boolean;
+  /** The records merged into this one may be of different works: nothing is ticked for the user */
+  conflicting?: boolean;
   isbn?: string;
   abstract?: string;
   citationCount?: number;
