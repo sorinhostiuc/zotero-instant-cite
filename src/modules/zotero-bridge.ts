@@ -1,5 +1,6 @@
 import { creatorsOf, planFor, type ItemPlan } from "./change-journal";
 import { isbnCores } from "./update-plan";
+import { isbnForms } from "./utils/isbn";
 import { normalizeTitle, sameDoi, titleConflict, titlesAgree } from "./utils/doi";
 import type { PaperResult } from "./api/types";
 import { certainMatch, contradicts, factsOf, titleMatchIsSameWork } from "./utils/match";
@@ -448,10 +449,10 @@ export async function findExisting(paper: PaperResult, libraryID: number = Zoter
   }
 
   // 2. ISBN
-  if (paper.isbn) {
+  for (const isbn of isbnForms(paper.isbn ?? "")) {
     const s = new Zotero.Search();
     (s as WritableSearch).libraryID = libraryID;
-    s.addCondition("ISBN", "is", paper.isbn);
+    s.addCondition("ISBN", "contains", isbn); // The field may hold several
     // A chapter carries the ISBN of its book: match books with books, chapters by title.
     const isChapter = paper.itemType === "bookSection";
     const hit = regularItems(Zotero.Items.get(await s.search())).find(item =>

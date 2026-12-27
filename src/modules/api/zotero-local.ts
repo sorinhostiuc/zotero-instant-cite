@@ -2,6 +2,7 @@ import type { PaperResult, SearchResponse } from "./types";
 import { sortItemIdsByDocumentPriority } from "../utils/document-priority";
 import { detectQueryType } from "../utils/query-detector";
 import { sameDoi } from "../utils/doi";
+import { isbnForms } from "../utils/isbn";
 import { urlMatchKey } from "../utils/url-identifiers";
 
 /**
@@ -12,7 +13,7 @@ import { urlMatchKey } from "../utils/url-identifiers";
  * used to report "not in your library" for papers that are in it, and the copy
  * cited in the document never appeared in the results at all.
  */
-export function addQueryCondition(search: any, query: string): void {
+export function addQueryCondition(search: any, query: string, isbn?: string): void {
   const detection = detectQueryType(query);
   const identifierField = detection.type === "DOI" ? "DOI"
     : detection.type === "PMID" ? "extra"   // Zotero stores PMIDs in Extra
@@ -25,7 +26,7 @@ export function addQueryCondition(search: any, query: string): void {
     try {
       // "contains", not "is": stored DOIs often keep the https://doi.org/
       // prefix, and Extra holds the PMID among other lines.
-      const value = detection.type === "URL" ? urlMatchKey(detection.value) : detection.value;
+      const value = isbn ?? (detection.type === "URL" ? urlMatchKey(detection.value) : detection.value);
       search.addCondition(identifierField, "contains", value);
       return;
     } catch {
@@ -68,13 +69,14 @@ export function getSearchableLibraryIDs(): number[] {
 function buildLibrarySearch(
   libraryID: number,
   options: { query: string; yearFrom?: number; yearTo?: number },
+  isbn?: string,
 ): any {
   const search = new Zotero.Search();
   (search as WritableSearch).libraryID = libraryID;
 
   // Keyword queries mimic the Zotero search bar; DOI/PMID queries are matched
   // against the field that actually holds them.
-  addQueryCondition(search, options.query);
+  addQueryCondition(search, options.query, isbn);
 
   // Only regular items (not notes, attachments)
   search.addCondition("itemType", "isNot", "attachment");
@@ -106,9 +108,13 @@ export async function searchZoteroLocal(options: {
   // and merge. Item IDs are globally unique, so the lists just concatenate.
   const libraryIDs = getSearchableLibraryIDs();
   let notice: string | undefined;
+  const wanted = detectQueryType(options.query);
+  const forms = wanted.type === "ISBN" ? isbnForms(wanted.value) : [];
   const idLists = await Promise.all(libraryIDs.map(async (libraryID) => {
     try {
-      return (await buildLibrarySearch(libraryID, options).search()) as number[];
+      if (forms.length === 0) return (await buildLibrarySearch(libraryID, options).search()) as number[];
+      const found = await Promise.all(forms.map(isbn => buildLibrarySearch(libraryID, options, isbn).search()));
+      return [...new Set(found.flat() as number[])];
     } catch (err) {
       if (typeof Zotero !== "undefined") {
         Zotero.log("[InstantCite] Local search failed for library " + libraryID + ": " + err);
@@ -131,7 +137,6 @@ export async function searchZoteroLocal(options: {
   const limitedIds = selectLocalSearchItemIds(itemIds, options.prioritizedItemIds, MAX_LOCAL_RESULTS);
   const items = await Zotero.Items.getAsync(limitedIds);
 
-  const wanted = detectQueryType(options.query);
   const results: PaperResult[] = [];
   for (const item of items) {
     if (!item || item.isNote() || item.isAttachment()) continue;
