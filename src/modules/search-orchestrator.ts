@@ -434,6 +434,7 @@ function buildOutcome(
 ): OrchestratedResult {
   const deduplicated = deduplicateResults(
     options.fields ? allResults.filter(p => matchesAdvanced(p, options)) : allResults,
+    detectQueryType(options.fields?.identifier || options.query).type === "ISBN",
   );
   // Relevance ranks inside a tier; provenance decides the tiers themselves:
   // cited in the document → already in the library → fetched from the internet.

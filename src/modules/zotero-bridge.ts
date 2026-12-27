@@ -4,7 +4,7 @@ import { isbnForms } from "./utils/isbn";
 import { otherEdition } from "./utils/deduplicator";
 import { normalizeTitle, sameDoi, sameTitle, titleConflict, titlesAgree, volumeName } from "./utils/doi";
 import type { PaperResult } from "./api/types";
-import { certainMatch, contradicts, factsOf, titleMatchIsSameWork } from "./utils/match";
+import { authorsCompatible, certainMatch, contradicts, factsOf, titleMatchIsSameWork } from "./utils/match";
 import { isAutoDownloadPDF } from "./preferences";
 import { translatorItemForSaving } from "./api/web-page";
 import { ensureActive, isShutDown } from "./lifecycle";
@@ -413,15 +413,17 @@ function isDifferentWork(item: Zotero.Item, paper: PaperResult): boolean {
 
 /**
  * An ISBN is shared by the parts of a volume, the volumes of a set and the books of a package:
- * the type, the whole title, the volume and the year must be the same too.
+ * the type, the whole title, the authors, the volume and the year must be the same too.
  */
 function isSameByIsbn(item: Zotero.Item, paper: PaperResult): boolean {
   const own = factsOf(item);
   const itemType = paper.zoteroJSON?.itemType || paper.itemType || "book";
   if (own.itemType !== itemType || !sameTitle(own.title, paper.title)) return false;
   if (own.doi && paper.doi && !sameDoi(own.doi, paper.doi)) return false;
-  return itemType !== "book"
-    || (volumeName(own.volume) === volumeName(paper.volume) && !otherEdition(own, { ...paper, itemType }));
+  if (!authorsCompatible(own.creators, paper.authors)) return false;
+  // "Discussion" by nobody can be any part of the volume
+  if (itemType !== "book") return own.creators.length > 0 && paper.authors.length > 0;
+  return volumeName(own.volume) === volumeName(paper.volume) && !otherEdition(own, { ...paper, itemType });
 }
 
 /** Attachments and notes can carry the same title or identifier; none of them is a reference. */

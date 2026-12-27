@@ -173,7 +173,8 @@ describe("Add to library, papers already there without authors", () => {
       const item = own(0);
       const win = await standalone([paper(0)]);
       button(win, "add-library-btn").click();
-      if (mode === "silent") await until(() => item.names().length === 2);
+      // The journal is written once more after the item: not into the next round
+      if (mode === "silent") { await until(() => item.names().length === 2); await tick(150); }
       else { DECLINE.Cancel(await question()); await tick(150); }
       expect(item.names()).toEqual(mode === "silent" ? NAMES : []);
       expect([reviews().length, files.size]).toEqual(mode === "silent" ? [0, 1] : [1, 0]);

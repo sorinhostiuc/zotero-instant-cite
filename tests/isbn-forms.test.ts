@@ -77,6 +77,15 @@ describe("an ISBN as Zotero stores it", () => {
     expect((await findExisting(online("Principles of Biology.")))?.id).toBe(1);
   });
 
+  it("never stands for the work of other people under the same title", async () => {
+    const by = (lastName: string) => ({ authors: [{ name: lastName, lastName }] });
+    for (const itemType of ["conferencePaper", "bookSection", "book"]) {
+      items = [{ ...stored(1, itemType, "Discussion"), getCreators: () => [{ lastName: "Local", firstName: "Ana" }] }];
+      expect(await findExisting(online("Discussion", { itemType, ...by("Webber") }))).toBeNull();
+      expect((await findExisting(online("Discussion", { itemType, ...by("Local") })))?.id).toBe(1);
+    }
+  });
+
   it("never stands for another volume or edition", async () => {
     items = [stored(1, "book", "Handbook of tests. Volume 1, Bones", { volume: "1" })];
     expect(await findExisting(online("Handbook of tests. Volume 2, Organs"))).toBeNull();

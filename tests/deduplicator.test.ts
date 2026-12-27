@@ -42,6 +42,21 @@ describe("deduplicateResults", () => {
     expect(doubt({ title: "Atlas, volume 1" }, { title: "Atlas, volume 2" })).toBe(true);
   });
 
+  it("keeps volumes apart in a search by ISBN, and doubts any card joined from two titles", () => {
+    const long = "Comprehensive clinical handbook of forensic medicine for medical students and young residents: ";
+    const two = ["bones", "toxicology"].map((t, i) => makePaper({ id: "r" + i, title: long + t, itemType: "book" }));
+    expect(deduplicateResults(two, true)).toHaveLength(2);
+    expect(deduplicateResults(two)).toHaveLength(1);
+    expect(deduplicateResults(two)[0].conflicting).toBe(true);
+    expect(deduplicateResults([two[0], { ...two[0], id: "r3", title: two[0].title.toUpperCase() + "." }], true)[0].conflicting).toBeUndefined();
+  });
+
+  it("shows a library item under its own title", () => {
+    const online = makePaper({ id: "o", title: "Liver weights of sinners in rural hospitals", doi: "10.1234/x" });
+    const own = { ...makePaper({ id: "l", title: "Bone density", doi: "10.1234/x" }), _zoteroItemId: 4 };
+    for (const pair of [[own, online], [online, own]]) expect(deduplicateResults(pair)[0].title).toBe("Bone density");
+  });
+
   it("should normalize DOI case", () => {
     const papers = [
       makePaper({ id: "a", doi: "10.1234/TEST", sources: ["PubMed"] }),

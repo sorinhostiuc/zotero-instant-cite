@@ -1,10 +1,11 @@
 import { getPaperZoteroItemId } from "./document-priority";
-import { authorsAgree, doiRecordsDiffer, noticeKind, titlesAgree, volumeName } from "./doi";
+import { authorsAgree, doiRecordsDiffer, noticeKind, sameTitle, titlesAgree, volumeName } from "./doi";
 import { normalizeForSearch } from "./text-normalizer";
 import type { PaperResult } from "../api/types";
 import { isLegislativeReference, parseLegislativeReference } from "./legislative-detector";
 
-export function deduplicateResults(papers: PaperResult[]): PaperResult[] {
+/** `wholeTitles`: volumes and parts share what was searched for, so only equal titles are one work */
+export function deduplicateResults(papers: PaperResult[], wholeTitles = false): PaperResult[] {
   const byDoi = new Map<string, PaperResult>();
   const noDoi: PaperResult[] = [];
 
@@ -26,7 +27,8 @@ export function deduplicateResults(papers: PaperResult[]): PaperResult[] {
   // otherwise fall back to title similarity.
   const uniqueNoDoi: PaperResult[] = [];
   for (const paper of noDoi) {
-    const match = uniqueNoDoi.findIndex(existing => isDuplicate(existing, paper));
+    const match = uniqueNoDoi.findIndex(existing =>
+      isDuplicate(existing, paper) && (!wholeTitles || sameTitle(existing.title, paper.title)));
     if (match >= 0) {
       uniqueNoDoi[match] = mergePapers(uniqueNoDoi[match], paper);
     } else {
@@ -126,13 +128,20 @@ function mergePapers(a: PaperResult, b: PaperResult): PaperResult {
   merged.sources = [...new Set([...a.sources, ...b.sources])];
   // One DOI is one edition, whatever year each source gives
   if (a.doi && b.doi ? doiRecordsDiffer(a, b) || otherEdition({ ...a, year: 0 }, b)
-    : !titlesAgree(a.title, b.title) || otherEdition(a, b)) merged.conflicting = true;
+    : !oneTitle(a.title, b.title) || otherEdition(a, b)) merged.conflicting = true;
 
   // Preserve Zotero item ID if either paper has one (already in library)
   const zoteroId = (a as any)._zoteroItemId ?? (b as any)._zoteroItemId;
   if (zoteroId) merged._zoteroItemId = zoteroId;
+  // What is shown is what would be cited: the item of the library, under its own title
+  const own = [a, b].find(p => (p as any)._zoteroItemId);
+  if (own?.title) merged.title = own.title;
   return merged;
 }
+
+/** Alike is enough to share a card, not to be ticked; laws are cited with and without their year */
+const oneTitle = (a: string, b: string) => sameTitle(a, b)
+  || (!!isLegislativeReference(a) && !!isLegislativeReference(b) && titlesAgree(a, b));
 
 type Edition = Pick<PaperResult, "itemType" | "volume" | "year" | "yearOfWork">;
 
