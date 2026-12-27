@@ -121,7 +121,7 @@ describe("dialog result counter", () => {
     input(doc, "year-from").value = "2015";
     await search(doc);
     expect(shown()).toEqual([2022]);
-    expect(counter(doc)).toMatch(/^1 /);
+    expect(counter(doc)).toMatch(/(^|\u2014 )1 /);
   });
 });
 
@@ -167,7 +167,7 @@ describe("how a lookup ended", () => {
     answer([2022], { errors: [{ source: "OpenAlex", error: "HTTP 429: Too Many Requests" }] });
     const doc = openDialog();
     await search(doc);
-    expect(counter(doc)).toBe("1 results in 0.1s (OpenAlex: rate limited)");
+    expect(counter(doc)).toBe("Incomplete search (OpenAlex: rate limited) \u2014 1 result in 0.1s");
   });
 });
 

@@ -365,7 +365,7 @@ describe("An automatic choice the user did not want", () => {
   it("compares every ISBN of a book, but not the ISBN of chapters with their own DOIs", async () => {
     const item: any = clone(embedded("X")); item.itemData.ISBN = "978-0-306-40615-7 0-306-40615-2";
     const { doc } = await open([item]);
-    await go(doc, "0306406152", [{ id: "ol", title: "Book", isbn: "9780306406157" }]);
+    await go(doc, "0306406152", [{ id: "ol", title: "Book", isbn: "9780306406157", itemType: "book" }]);
     expect(rows(doc)).toHaveLength(1);
     const chapter = (n: number) => ({ id: "c" + n, title: "Chapter " + n, doi: "10.5555/ch" + n, isbn: "9783161484100" });
     await go(doc, "10.5555/ch1", [chapter(1)]);
@@ -387,8 +387,78 @@ describe("An automatic choice the user did not want", () => {
     const { doc } = await open([]);
     const [first] = await search(doc, [{ id: "bcub:1", title: "Book", isbn: "978-3-16-148410-0" }, { id: "x", title: "Other" }]);
     box(first).click();
-    await go(doc, "9783161484100", [{ id: "ol:1", title: "Book", isbn: "9783161484100" }]);
+    await go(doc, "9783161484100", [{ id: "ol:1", title: "Book", isbn: "9783161484100", itemType: "book" }]);
     expect(chosen(doc)).toEqual(["Book"]);
+  });
+
+  it("is not a guess when a source failed; an exact identifier is still ticked", async () => {
+    const { doc } = await open([]);
+    const failed = { errors: [{ source: "PubMed", error: "HTTP 503" }] };
+    const run = async (q: string, p: any) => {
+      vi.mocked(orchestrateSearch).mockResolvedValueOnce({ ...answer([p]), ...failed });
+      type(doc.getElementById("search-input"), q); press(doc); await tick();
+    };
+    await run("alpha", A);
+    expect(chosen(doc)).toEqual([]);
+    expect(doc.getElementById("results-count")!.textContent).toMatch(/^Incomplete search \(PubMed: server error 503\) \u2014 1 result in/);
+    await run("10.1234/ab", A);
+    expect(chosen(doc)).toEqual(["Alpha"]);
+  });
+
+  it("is exactly the PMID, ISBN or linked DOI searched for, never a chapter for its book", async () => {
+    const { doc } = await open([]);
+    const isbn = "9783161484100", book = { id: "b", title: "Handbook", isbn: "978-3-16-148410-0", itemType: "book" };
+    const chapter = { id: "c", title: "A chapter", isbn, itemType: "bookSection" };
+    await go(doc, "31234567", [{ id: "p", title: "Near", pmid: "312345678" }]);
+    await go(doc, isbn, [chapter]);
+    await go(doc, isbn, [{ ...book, isbn: "9780306406157" }]);
+    await go(doc, isbn, [{ ...book }, { ...book, id: "b2", title: "Something else entirely" }]);
+    await go(doc, "10.1234/ab", [{ ...A, bookAndChapter: true }]);
+    await go(doc, "10.1234/ab", [{ ...A, itemType: "book" }, { ...A, id: "c2", _zoteroItemId: 9, itemType: "bookSection" }]);
+    await go(doc, "https://doi.org/10.1234/ab", [B]);
+    expect(chosen(doc)).toEqual([]);
+    await go(doc, isbn, [chapter, book]);
+    expect(chosen(doc)).toEqual(["Handbook"]);
+    await go(doc, "https://pubmed.ncbi.nlm.nih.gov/31234567/", [{ id: "p2", title: "Exact", pmid: "31234567" }]);
+    expect(chosen(doc)).toEqual(["Handbook", "Exact"]);
+  });
+
+  it("every selected reference is listed and can be removed, whichever search found it", async () => {
+    const { doc, io } = await open([{ id: 1, locator: "4" }]);
+    await go(doc, "10.1234/abc", [{ ...B, doi: "10.1234/abc" }]);
+    await go(doc, "10.9999/other", [{ id: "o", title: "Other", doi: "10.9999/other" }]);
+    expect(chosen(doc)).toEqual(["First", "Beta", "Other"]);
+    expect(doc.getElementById("citation-details-title")!.textContent).toBe("Citation Details (3)");
+    const remove = (i: number) => (rows(doc)[i].querySelector(".citation-detail-remove") as any).click();
+    remove(1);
+    expect(chosen(doc)).toEqual(["First", "Other"]);
+    press(doc); await tick();
+    remove(1);
+    expect(box(doc.querySelector("#results-container .result-card:not(.existing-item-card)") ?? cards(doc)[0])).toBeTruthy();
+    remove(0);
+    expect(box(cards(doc)[0]).checked).toBe(false);
+    box(cards(doc)[0]).click();
+    await cite(doc);
+    expect(io.citation.citationItems.map((i: any) => [i.id, i.locator])).toEqual([[1, "4"]]);
+    expect(state.added).toEqual([]);
+  });
+
+  it("changes neither the document nor the library by itself", async () => {
+    const { doc, io } = await open([]);
+    await go(doc, "10.1234/ab", [{ id: "crossref:a", title: "Alpha", doi: "10.1234/ab" }]);
+    key(doc.getElementById("search-input"), "Enter"); await tick();
+    expect(chosen(doc)).toEqual(["Alpha"]);
+    expect(state.added).toEqual([]);
+    expect(io.accept).not.toHaveBeenCalled();
+  });
+
+  it("goes back when a replaced identifier is undone", async () => {
+    const { doc } = await open([]);
+    enter(doc, "search-input", "10.1234/ab", "all"); await go(doc, "10.1234/ab", [A]);
+    enter(doc, "search-input", "10.1234/abc", "all"); await go(doc, "10.1234/abc", [B]);
+    expect(chosen(doc)).toEqual(["Alpha", "Beta"]);
+    enter(doc, "search-input", "10.1234/ab", "part"); await go(doc, "10.1234/ab", [A]);
+    expect(chosen(doc)).toEqual(["Alpha"]);
   });
 
   it("does not make Word ask about a standalone search", async () => {
@@ -396,6 +466,9 @@ describe("An automatic choice the user did not want", () => {
     const win = windows[0]; win.dispatchEvent(new win.Event("load")); await tick();
     await go(win.document, "alpha", [A]);
     expect(win.document.getElementById("selection-count").textContent).toBe("1 selected");
+    expect(win.document.getElementById("citation-details-title").textContent).toBe("Selected references (1)");
+    expect(rows(win.document)).toHaveLength(1);
+    expect(win.document.querySelector(".locator-input")).toBeNull();
     expect(prepareSearchDialogForPendingCitation()).toBe(true);
   });
 });

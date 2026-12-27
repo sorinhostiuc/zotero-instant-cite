@@ -1179,6 +1179,29 @@ button {
   white-space: nowrap;
 }
 
+.citation-detail-row.title-only .citation-detail-title {
+  flex: 1 1 auto;
+  font-size: 11px;
+}
+
+.citation-detail-remove {
+  flex: 0 0 18px;
+  height: 18px;
+  padding: 0;
+  border: 1px solid #ccc;
+  border-radius: 4px;
+  background: #fff;
+  color: #555;
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+}
+.citation-detail-remove:hover,
+.citation-detail-remove:focus-visible {
+  border-color: #d32f2f;
+  color: #d32f2f;
+}
+
 .citation-detail-field {
   display: flex;
   align-items: center;

@@ -29,8 +29,9 @@ import {
 import { ADVANCED_FIELD_IDS, clearAdvancedFields, resetCitationDialogSurface } from "./citation-dialog-reset";
 import { hasAdvancedFields, parseYearRange } from "./utils/advanced-search";
 import { sortByProvenance } from "./utils/document-priority";
-import { sameDoi } from "./utils/doi";
+import { sameDoi, titlesAgree } from "./utils/doi";
 import { detectQueryType, normalizeISBN } from "./utils/query-detector";
+import { identifiersFromURL } from "./utils/url-identifiers";
 import type { AdvancedFields, AdvancedItemType, SearchOptions, PaperResult } from "./api/types";
 
 /** Per-citation properties (locator, prefix, suffix, etc.) */
@@ -2008,7 +2009,8 @@ async function performFullSearch(win: Window, autoSelect = true) {
         el.textContent = outcome + " \u2014 " + shownCount + " results in " + timeStr;
       } else if (currentResults.errors.length > 0) {
         const errInfo = currentResults.errors.map(e => e.source + ": " + describeError(e.error)).join("; ");
-        el.textContent = shownCount + " results in " + timeStr + " (" + errInfo + ")";
+        el.textContent = "Incomplete search (" + errInfo + ") \u2014 " + shownCount +
+          (shownCount === 1 ? " result in " : " results in ") + timeStr;
       } else if (currentResults.localSufficient) {
         el.textContent = shownCount + " found in My Library \u2014 " + timeStr;
       }
@@ -2190,19 +2192,42 @@ function sameWork(a: PaperResult, b: PaperResult): boolean {
   return (!!a.pmid && a.pmid === b.pmid) || isbnsOf(a.isbn).some(n => isbns.includes(n));
 }
 
-/** The DOI, PMID, ISBN or OpenAlex ID a text stands for */
-function identifierOf(text: string): { doi?: string; ref?: string } {
-  const { type, value } = detectQueryType(text);
-  if (type === "KEYWORD" || type === "URL") return {};
-  return { doi: type === "DOI" ? value : undefined, ref: type + ":" + value.toLowerCase() };
+/** The DOI, PMID, ISBN or OpenAlex ID a text stands for, or the one its link carries */
+function identifierOf(text: string): { type?: "DOI" | "PMID" | "ISBN" | "OPENALEX_ID"; value: string; ref?: string } {
+  let { type, value } = detectQueryType(text);
+  if (type === "URL") {
+    const { doi, pmid, openalexId } = identifiersFromURL(value);
+    if (doi) [type, value] = ["DOI", doi];
+    else if (pmid) [type, value] = ["PMID", pmid];
+    else if (openalexId) [type, value] = ["OPENALEX_ID", openalexId];
+  }
+  if (type === "KEYWORD" || type === "URL") return { value };
+  return { type, value, ref: type + ":" + value.toLowerCase() };
+}
+
+/** What an ISBN can name; chapters carry the ISBN of their book */
+const ISBN_TYPES = ["book", "thesis", "report"];
+
+/** The result with exactly this identifier; none when it fits works that differ */
+function exactResult(type: string, value: string): PaperResult | undefined {
+  const [isbn] = isbnsOf(value);
+  const exact = shownPapers.filter(p =>
+    type === "DOI" ? sameDoi(p.doi, value)
+      : type === "PMID" ? p.pmid === value
+      : type === "ISBN" ? ISBN_TYPES.includes(p.itemType ?? "") && isbnsOf(p.isbn).includes(isbn)
+      : p.openalexId?.toLowerCase() === value.toLowerCase());
+  const best = exact.find(p => (p as any)._zoteroItemId) ?? exact[0];
+  const chapter = (p: PaperResult) => p.itemType === "bookSection";
+  const doubt = exact.some(p => p.bookAndChapter || chapter(p) !== chapter(best) || !titlesAgree(best.title, p.title));
+  return doubt ? undefined : best;
 }
 
 const wordsOf = (text: string) => text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
 
 /**
- * Tick the result the user can only have meant: the work with exactly the DOI
- * searched for, or the only result a finished search found. While typing, a
- * DOI only.
+ * Tick the result the user can only have meant: the work with exactly the
+ * identifier searched for, or the only result of a search that every source
+ * answered. While typing, a DOI only.
  */
 function selectObviousResult(doc: Document, query: string, fields?: AdvancedFields, typing = false) {
   // What is being cited, added, merged or edited must not change underneath
@@ -2214,13 +2239,18 @@ function selectObviousResult(doc: Document, query: string, fields?: AdvancedFiel
 
   const field = fields?.identifier ? "adv-identifier" : "search-input";
   const text = fields?.identifier || query;
-  const { doi, ref } = identifierOf(text);
+  const { type, value, ref } = identifierOf(text);
   const words = ref ? undefined : wordsOf([text, fields?.title, fields?.author].filter(Boolean).join(" "));
   dropSupersededPick(doc, field, ref, words);
 
   let pick: PaperResult | undefined;
-  if (doi) pick = shownPapers.find(p => sameDoi(p.doi, doi));
-  else if (!typing && currentResults?.papers.length === 1) pick = shownPapers[0];
+  if (type && (!typing || type === "DOI")) {
+    pick = exactResult(type, value);
+    // The sources showed that the item ticked while typing may be another work
+    if (!pick && shownPapers.some(p => p.bookAndChapter && p.id === autoPick?.id)) dropPick(doc);
+  } else if (!type && !typing && currentResults?.papers.length === 1 && currentResults.errors.length === 0) {
+    pick = shownPapers[0];
+  }
   if (!pick || [...selectedPapers.values(), ...declined].some(p => sameWork(p, pick!))) return;
 
   autoPick = { id: pick.id, field, text, ref, edited: false, words };
@@ -2896,8 +2926,7 @@ function updateSelectionCount(doc: Document) {
   // Update citation details panel (integration mode only)
   const panel = doc.getElementById("citation-details-panel");
   if (panel) {
-    const isIntegration = !!integrationIO;
-    if (isIntegration && selectedPapers.size > 0) {
+    if (selectedPapers.size > 0) {
       panel.style.display = "";
       renderCitationDetailsPanel(doc);
     } else {
@@ -2970,11 +2999,32 @@ function getCitationProps(key: string): CitationProps {
   return props;
 }
 
-/** Render the citation details panel with fields for each selected paper */
+/** Take a reference out of the selection, also when no search shows it any more */
+function removeSelected(doc: Document, key: string) {
+  const paper = selectedPapers.get(key);
+  if (!paper) return;
+  if (autoPick?.id === key) autoPick = null; // The user has decided about it
+  declined.push(paper);
+  const index = Array.from(selectedPapers.keys()).indexOf(key);
+  setTicked(doc, key);
+  syncExistingCards(doc);
+  // The button is gone: the keyboard goes on from its neighbour
+  const buttons = doc.querySelectorAll(".citation-detail-remove");
+  ((buttons[Math.min(index, buttons.length - 1)] ?? doc.getElementById("search-input")) as HTMLElement | null)?.focus();
+}
+
+/** Render every selected paper, from whichever search, with its citation fields when there is a citation */
 function renderCitationDetailsPanel(doc: Document) {
   const list = doc.getElementById("citation-details-list");
   if (!list) return;
+  const shown = new Set((Array.from(list.children) as HTMLElement[]).map(r => r.dataset.paperKey));
+  const panel = list.parentElement;
+  const scrollTop = panel?.scrollTop ?? 0;
   list.textContent = "";
+  const heading = doc.getElementById("citation-details-title");
+  if (heading) heading.textContent = (integrationIO ? "Citation Details" : "Selected references") + " (" + selectedPapers.size + ")";
+  const hint = doc.getElementById("citation-details-hint");
+  if (hint) hint.style.display = integrationIO ? "" : "none";
 
   for (const [key, paper] of selectedPapers.entries()) {
     const props = getCitationProps(key);
@@ -2988,8 +3038,23 @@ function renderCitationDetailsPanel(doc: Document) {
     const titleSpan = doc.createElement("span");
     titleSpan.className = "citation-detail-title";
     titleSpan.textContent = paper.title || "Untitled";
-    titleSpan.title = paper.title || "";
+    const who = paper.authors?.[0]?.lastName || paper.authors?.[0]?.name;
+    titleSpan.title = [who, paper.year || "", paper.title].filter(Boolean).join(", ");
+
+    const removeBtn = doc.createElement("button") as HTMLButtonElement;
+    removeBtn.type = "button";
+    removeBtn.className = "citation-detail-remove";
+    removeBtn.textContent = "\u00d7";
+    removeBtn.title = "Remove from the selection";
+    removeBtn.setAttribute("aria-label", "Remove from the selection: " + (paper.title || "Untitled"));
+    removeBtn.addEventListener("click", () => removeSelected(doc, key));
+    row.appendChild(removeBtn);
     row.appendChild(titleSpan);
+    if (!integrationIO) {
+      row.classList.add("title-only");
+      list.appendChild(row);
+      continue;
+    }
 
     // Prefix
     const prefixField = doc.createElement("div");
@@ -3068,6 +3133,12 @@ function renderCitationDetailsPanel(doc: Document) {
     row.appendChild(suppressField);
 
     list.appendChild(row);
+  }
+
+  // The list is low: bring what was just added into view, else leave it where it was
+  if (panel) {
+    const added = (Array.from(list.children) as HTMLElement[]).some(r => !shown.has(r.dataset.paperKey));
+    panel.scrollTop = added ? panel.scrollHeight : scrollTop;
   }
 }
 
