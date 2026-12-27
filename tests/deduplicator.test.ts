@@ -54,7 +54,11 @@ describe("deduplicateResults", () => {
   it("shows a library item under its own title", () => {
     const online = makePaper({ id: "o", title: "Liver weights of sinners in rural hospitals", doi: "10.1234/x" });
     const own = { ...makePaper({ id: "l", title: "Bone density", doi: "10.1234/x" }), _zoteroItemId: 4 };
-    for (const pair of [[own, online], [online, own]]) expect(deduplicateResults(pair)[0].title).toBe("Bone density");
+    for (const pair of [[own, online], [online, own], [own, online, { ...online, id: "o2" }]]) {
+      const [card] = deduplicateResults(pair);
+      expect(card.shownTitle).toBe("Bone density");
+      expect(card.title).toBe(online.title); // Compared with the item to tell whether it is the same work
+    }
   });
 
   it("should normalize DOI case", () => {

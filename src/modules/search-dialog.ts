@@ -3047,16 +3047,17 @@ function renderCitationDetailsPanel(doc: Document) {
     row.dataset.paperKey = key;
     const titleSpan = doc.createElement("span");
     titleSpan.className = "citation-detail-title";
-    titleSpan.textContent = paper.title || "Untitled";
+    const shownTitle = (paper.shownTitle ?? paper.title) || "Untitled";
+    titleSpan.textContent = shownTitle;
     const who = paper.authors?.[0]?.lastName || paper.authors?.[0]?.name;
-    titleSpan.title = [who, paper.year || "", paper.title].filter(Boolean).join(", ");
+    titleSpan.title = [who, paper.year || "", shownTitle].filter(Boolean).join(", ");
 
     const removeBtn = doc.createElement("button") as HTMLButtonElement;
     removeBtn.type = "button";
     removeBtn.className = "citation-detail-remove";
     removeBtn.textContent = "\u00d7";
     removeBtn.title = "Remove from the selection";
-    removeBtn.setAttribute("aria-label", "Remove from the selection: " + (paper.title || "Untitled"));
+    removeBtn.setAttribute("aria-label", "Remove from the selection: " + shownTitle);
     removeBtn.addEventListener("click", () => removeSelected(doc, key));
     row.appendChild(removeBtn);
     row.appendChild(titleSpan);

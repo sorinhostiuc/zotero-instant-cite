@@ -103,7 +103,7 @@ function createResultCard(
   // Title
   const title = doc.createElement("div");
   title.className = "result-title";
-  title.textContent = paper.title;
+  title.textContent = paper.shownTitle ?? paper.title;
   content.appendChild(title);
 
   // Authors

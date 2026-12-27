@@ -191,6 +191,16 @@ describe("Add to library, papers already there without authors", () => {
     expect(item.names()).toEqual([]);
   });
 
+  it("one paper, silent: joined from records of different works, it is asked about, not written", async () => {
+    state.mode = "silent";
+    const item = own(0);
+    const win = await standalone([{ ...paper(0), conflicting: true }]);
+    button(win, "add-library-btn").click();
+    await until(() => reviews()[0]?.document.querySelector(".doifix-badge-malformed"));
+    expect(button(reviews()[0], "doifix-apply").disabled).toBe(true);
+    expect(item.names()).toEqual([]);
+  });
+
   it("a repeated click neither adds nor asks twice, and closing the search window ends the question", async () => {
     own(0); own(1);
     const win = await standalone([paper(0), paper(1)]);

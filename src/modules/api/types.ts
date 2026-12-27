@@ -36,6 +36,8 @@ export interface PaperResult {
   openalexId?: string;
   /** The records merged into this one may be of different works: nothing is ticked for the user */
   conflicting?: boolean;
+  /** The title in the library, for display only; `title` can come from another record */
+  shownTitle?: string;
   isbn?: string;
   abstract?: string;
   citationCount?: number;

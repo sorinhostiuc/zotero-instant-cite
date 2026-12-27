@@ -133,9 +133,10 @@ function mergePapers(a: PaperResult, b: PaperResult): PaperResult {
   // Preserve Zotero item ID if either paper has one (already in library)
   const zoteroId = (a as any)._zoteroItemId ?? (b as any)._zoteroItemId;
   if (zoteroId) merged._zoteroItemId = zoteroId;
-  // What is shown is what would be cited: the item of the library, under its own title
+  // What is shown is what would be cited: the item of the library, under its own title.
+  // `title` stays that of the records: other code asks it whether they are of one work.
   const own = [a, b].find(p => (p as any)._zoteroItemId);
-  if (own?.title) merged.title = own.title;
+  if (own) merged.shownTitle = own.shownTitle ?? own.title;
   return merged;
 }
 

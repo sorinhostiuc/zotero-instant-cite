@@ -160,7 +160,7 @@ async function proposeAuthors(item: Zotero.Item, paper: PaperResult, fills: Item
     const sameId = sameDoi(own.doi, paper.doi) || (!!own.pmid && own.pmid === paper.pmid)
       || (own.itemType === "book" && isbnCores(own.isbn ?? "").some(x => isbnCores(paper.isbn ?? "").includes(x)));
     const reason = !sameId ? "the record was found by its title only"
-      : certainMatch(own, paper, true) && titlesAgree(own.title, paper.title) ? "" : "the record may be another work";
+      : !paper.conflicting && certainMatch(own, paper, true) && titlesAgree(own.title, paper.title) ? "" : "the record may be another work";
     fills.push(planFor(item, [{
       field: "creators", old: [], new: authors, source: paper.sources.join(", "), certain: !reason, ...(reason ? { reason } : {}),
     }]));
