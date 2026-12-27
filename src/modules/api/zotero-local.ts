@@ -105,6 +105,7 @@ export async function searchZoteroLocal(options: {
   // Zotero.Search is scoped to a single library, so run one search per library
   // and merge. Item IDs are globally unique, so the lists just concatenate.
   const libraryIDs = getSearchableLibraryIDs();
+  let notice: string | undefined;
   const idLists = await Promise.all(libraryIDs.map(async (libraryID) => {
     try {
       return (await buildLibrarySearch(libraryID, options).search()) as number[];
@@ -112,13 +113,14 @@ export async function searchZoteroLocal(options: {
       if (typeof Zotero !== "undefined") {
         Zotero.log("[InstantCite] Local search failed for library " + libraryID + ": " + err);
       }
+      notice = "a library could not be searched";
       return [] as number[];
     }
   }));
   const itemIds: number[] = idLists.flat();
 
   if (!itemIds || itemIds.length === 0) {
-    return { source: "Zotero", results: [], totalCount: 0, searchTimeMs: Date.now() - start };
+    return { source: "Zotero", results: [], totalCount: 0, searchTimeMs: Date.now() - start, notice };
   }
 
   // Limit to first 100 items to avoid freezing Zotero with large libraries
@@ -149,6 +151,7 @@ export async function searchZoteroLocal(options: {
     results,
     totalCount: itemIds.length,
     searchTimeMs: Date.now() - start,
+    notice,
   };
 }
 

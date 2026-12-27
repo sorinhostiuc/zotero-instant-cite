@@ -559,6 +559,8 @@ async function safeSearch(
       if (typeof Zotero !== "undefined") {
         Zotero.log("[InstantCite] " + source + " returned " + result.results.length + " results");
       }
+      // Nothing to show for it, but the search did not cover this source
+      if (result?.notice && source !== "Web") errors.push({ source, error: result.notice });
       return result;
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);

@@ -169,3 +169,12 @@ describe("orchestrateSearch progress", () => {
     expect(withProgress.sourceCounts).toEqual(plain.sourceCounts);
   });
 });
+
+describe("a source that answers with a caveat", () => {
+  it("leaves the search incomplete, with the results of the others", async () => {
+    vi.mocked(searchPubMed).mockResolvedValueOnce({ source: "PubMed", results: [], totalCount: 0, searchTimeMs: 1, notice: "HTTP 403" });
+    const result = await orchestrateSearch({ query: "unusual words here", sources: ["PubMed", "CrossRef"] });
+    expect(result.errors).toEqual([{ source: "PubMed", error: "HTTP 403" }]);
+    expect(result.papers).toHaveLength(1);
+  });
+});

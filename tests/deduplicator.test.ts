@@ -25,6 +25,13 @@ describe("deduplicateResults", () => {
     expect(result[0].citationCount).toBe(50);
   });
 
+  it("notes a book and a chapter that carry one DOI", () => {
+    const of = (...types: string[]) => deduplicateResults(types.map((itemType, i) => makePaper({ id: "r" + i, doi: "10.1234/book", itemType })))[0].bookAndChapter;
+    expect(of("book", "bookSection")).toBe(true);
+    expect(of("bookSection", "book", "book")).toBe(true);
+    expect(of("book", "book")).toBeUndefined();
+  });
+
   it("should normalize DOI case", () => {
     const papers = [
       makePaper({ id: "a", doi: "10.1234/TEST", sources: ["PubMed"] }),

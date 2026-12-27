@@ -43,6 +43,7 @@ export async function searchLoC(options: SearchOptions): Promise<SearchResponse>
         results: [],
         totalCount: 0,
         searchTimeMs: Date.now() - start,
+        notice: String((err as any)?.message ?? err),
       };
     }
     throw err;

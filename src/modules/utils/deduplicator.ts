@@ -124,6 +124,8 @@ function mergePapers(a: PaperResult, b: PaperResult): PaperResult {
   merged.citationCount = Math.max(a.citationCount ?? 0, b.citationCount ?? 0);
   merged.isOpenAccess = a.isOpenAccess || b.isOpenAccess;
   merged.sources = [...new Set([...a.sources, ...b.sources])];
+  const types = [a.itemType, b.itemType];
+  if (types.includes("book") && types.includes("bookSection")) merged.bookAndChapter = true;
 
   // Preserve Zotero item ID if either paper has one (already in library)
   const zoteroId = (a as any)._zoteroItemId ?? (b as any)._zoteroItemId;
