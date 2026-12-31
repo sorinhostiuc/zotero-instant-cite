@@ -42,12 +42,11 @@ describe("deduplicateResults", () => {
     expect(doubt({ title: "Atlas, volume 1" }, { title: "Atlas, volume 2" })).toBe(true);
   });
 
-  it("keeps volumes apart in a search by ISBN, and doubts any card joined from two titles", () => {
+  it("never joins two titles into one card, however alike they are", () => {
     const long = "Comprehensive clinical handbook of forensic medicine for medical students and young residents: ";
     const two = ["bones", "toxicology"].map((t, i) => makePaper({ id: "r" + i, title: long + t, itemType: "book" }));
     expect(deduplicateResults(two, true)).toHaveLength(2);
-    expect(deduplicateResults(two)).toHaveLength(1);
-    expect(deduplicateResults(two)[0].conflicting).toBe(true);
+    expect(deduplicateResults(two)).toHaveLength(2);
     expect(deduplicateResults([two[0], { ...two[0], id: "r3", title: two[0].title.toUpperCase() + "." }], true)[0].conflicting).toBeUndefined();
   });
 

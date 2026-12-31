@@ -1,10 +1,19 @@
+import { expectReply } from "../utils/reply";
 import { fetchJSON } from "./base-client";
 import { cleanAbstract } from "../../utils/abstract-text";
 import type { PaperResult, SearchOptions, SearchResponse } from "./types";
 
 const BASE_URL = "https://www.courtlistener.com/api/rest/v4/search/";
 
-export async function searchCourtListener(options: SearchOptions): Promise<SearchResponse> {
+/** A free token from the user's courtlistener.com profile */
+function getToken(): string {
+  const token = typeof Zotero !== "undefined" ? Zotero.Prefs?.get("InstantCite.courtListenerToken") : undefined;
+  return typeof token === "string" ? token.trim() : "";
+}
+
+export async function searchCourtListener(
+  options: SearchOptions,
+): Promise<SearchResponse & { unconfigured?: boolean }> {
   const start = Date.now();
   const maxResults = Math.min(options.maxResults ?? 20, 50);
 
@@ -29,8 +38,17 @@ export async function searchCourtListener(options: SearchOptions): Promise<Searc
     params.set("filed_before", `${options.yearTo}-12-31`);
   }
 
+  // The API answers only with a token: without one it is not asked
+  const token = getToken();
+  if (!token) {
+    return { source: "CourtListener", results: [], totalCount: 0, searchTimeMs: 0, unconfigured: true };
+  }
+
   const url = `${BASE_URL}?${params.toString()}`;
-  const data = await fetchJSON<CourtListenerResponse>(url);
+  const data = await fetchJSON<CourtListenerResponse>(url, undefined, {
+    headers: { Authorization: `Token ${token}` },
+  });
+  expectReply(Array.isArray(data?.results));
 
   const results = parseResults(data, maxResults);
   return {

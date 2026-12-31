@@ -1,4 +1,6 @@
 import { setupTabKeys } from "./source-tabs";
+import { setupBulk, type BulkPanel } from "./bulk-panel";
+import { isComposing, keepRow, moveSelected, PANELS, setupDialogKeys, toggleShortcutHelp } from "./keyboard";
 import { askUser } from "./source-consent";
 import { describeError, describeOutcome } from "./utils/outcome";
 import { orchestrateSearch, type OrchestratedResult, type SearchProgress } from "./search-orchestrator";
@@ -12,13 +14,14 @@ import {
   isLocalSearchEnabled, getMaxResults,
   getAutoUpdateMode,
   getSearchDialogWindowSize,
+  setPref,
 } from "./preferences";
 import { runSingleUpdate } from "./single-update";
 import { applyEntries, resolvePlan, type ItemPlan } from "./change-journal";
 import { beginOperation, endOperation, isShutDown } from "./lifecycle";
 import { askInReview } from "./review-dialog";
 import { openMergeDialog } from "./dedup-dialog";
-import { getDocumentItemIds, loadDocumentItemIdsFromCitationIO } from "./integration-patch";
+import { citationItemFor, citedPapers, currentDocumentContext, onDocumentContextChange, withCitedMatches } from "./document-context";
 import {
   bringToForeground,
   clearPersistentDialogWindow,
@@ -28,12 +31,17 @@ import {
 } from "./dialog-window-manager";
 import { ADVANCED_FIELD_IDS, clearAdvancedFields, resetCitationDialogSurface } from "./citation-dialog-reset";
 import { hasAdvancedFields, parseYearRange } from "./utils/advanced-search";
-import { sortByProvenance } from "./utils/document-priority";
-import { sameDoi, sameTitle, titlesAgree } from "./utils/doi";
+import { exactMatcher, sortByProvenance } from "./utils/document-priority";
+import { sameBook, sameDoi, titlesAgree } from "./utils/doi";
 import { otherEdition } from "./utils/deduplicator";
 import { detectQueryType, normalizeISBN } from "./utils/query-detector";
 import { identifiersFromURL } from "./utils/url-identifiers";
 import type { AdvancedFields, AdvancedItemType, SearchOptions, PaperResult } from "./api/types";
+
+/** The list mode of the window on screen */
+let bulk: BulkPanel | null = null;
+/** Set while the list changes several selections: the panel is drawn once, after */
+let batching = false;
 
 /** Per-citation properties (locator, prefix, suffix, etc.) */
 interface CitationProps {
@@ -64,13 +72,22 @@ let citationPropsMap: Map<string, CitationProps> = new Map();
 let originalCitationItems: Map<string, { item: Record<string, any>; index: number }> = new Map();
 let activeFilter: string = "all";
 let localSearchTimer: ReturnType<typeof setTimeout> | null = null;
-let documentItemIdsLoadTimer: ReturnType<typeof setTimeout> | null = null;
+/** The text `currentResults` answer; empty when it is not plain text alone */
+let resultsQuery = "";
+let stopFollowingContext: (() => void) | null = null;
 let existingCitationLoadTimer: ReturnType<typeof setTimeout> | null = null;
 let isFullSearchDone = false;
 /** Bumped by every new full search and by typing, so a stale search stops updating the list */
 let fullSearchSeq = 0;
 let currentSortField = "relevance";
 let currentSortDir: "asc" | "desc" = "desc";
+/** Selections the user has reordered: their citation keeps that order */
+const userOrdered = new WeakSet<Map<string, PaperResult>>();
+/** References removed from the list, for Ctrl+Z */
+let removed: Array<{ selection: Map<string, PaperResult>; key: string; paper: PaperResult; index: number }> = [];
+/** The selection a first Escape warned about */
+let escapeWarned: string | null = null;
+let noteTimer: ReturnType<typeof setTimeout> | null = null;
 
 // Integration callbacks (module-level so closures always see current values)
 let integrationAcceptCb: ((items: Array<Record<string, any>>) => void) | null = null;
@@ -127,13 +144,12 @@ function clearExistingCitationLoadTimer() {
 
 /** Close the dialog window */
 function clearDialogTimers() {
-  if (documentItemIdsLoadTimer) {
-    clearTimeout(documentItemIdsLoadTimer);
-    documentItemIdsLoadTimer = null;
-  }
+  bulk?.cancel();
   if (localSearchTimer) { clearTimeout(localSearchTimer); localSearchTimer = null; }
   if (feedbackTimer) { clearTimeout(feedbackTimer); feedbackTimer = null; }
   clearExistingCitationLoadTimer();
+  if (noteTimer) { clearTimeout(noteTimer); noteTimer = null; }
+  escapeWarned = null;
 }
 
 function closeDialogWindow(win: Window) {
@@ -147,6 +163,7 @@ function closeDialogWindow(win: Window) {
 function resetPersistentDialogForIdle(win: Window) {
   try {
     if ((win as any)._instantCiteInitialized) {
+      bulk?.close();
       resetCitationDialogSurface(win.document, { clearResults, updateSourceTabs });
       updateSelectionCount(win.document);
       if ((win as any)._instantCitePendingCitation) {
@@ -156,14 +173,22 @@ function resetPersistentDialogForIdle(win: Window) {
   } catch { /* ignore */ }
 }
 
+/** Every change of the Cite button goes through here */
+function setCiteButton(doc: Document, text: string, { color = "", busy = false, title = "Shift+Enter or Ctrl+Enter" } = {}) {
+  const btn = doc.getElementById("add-cite-btn") as HTMLElement | null;
+  if (!btn) return;
+  btn.textContent = text;
+  btn.style.color = color;
+  btn.style.pointerEvents = busy ? "none" : "";
+  btn.title = title;
+}
+
+function citeLabel(cited = originalCitationItems.size): string {
+  return !integrationIO ? "Add & Cite" : cited > 0 ? "Update (Shift+Enter)" : "Insert (Shift+Enter)";
+}
+
 function setPendingCitationUi(doc: Document) {
-  const citeBtn = doc.getElementById("add-cite-btn") as HTMLElement | null;
-  if (citeBtn) {
-    citeBtn.textContent = "Preparing citation...";
-    citeBtn.style.pointerEvents = "none";
-    citeBtn.style.color = "#5f6368";
-    citeBtn.title = "Waiting for Word citation session";
-  }
+  setCiteButton(doc, "Preparing citation...", { color: "#5f6368", busy: true, title: "Waiting for Word citation session" });
 }
 
 function clearZoteroIntegrationWindow(target: Window | IntegrationCommandWindow) {
@@ -228,6 +253,7 @@ function registerZoteroIntegrationWindow(win: Window) {
 }
 
 function attachCitationSession(win: Window, existingItems: any[]) {
+  bulk?.close();
   const doc = win.document;
   const wasPreparedForPendingCitation = (win as any)._instantCitePendingCitation === true;
   (win as any)._instantCitePendingCitation = false;
@@ -243,13 +269,7 @@ function attachCitationSession(win: Window, existingItems: any[]) {
     resetCitationDialogSurface(doc, { clearResults, updateSourceTabs });
   }
 
-  const addCiteBtn = doc.getElementById("add-cite-btn");
-  if (addCiteBtn) {
-    addCiteBtn.textContent = existingItems.length > 0 ? "Update Citation" : "Cite Selected";
-    (addCiteBtn as HTMLElement).style.pointerEvents = "";
-    (addCiteBtn as HTMLElement).style.color = "";
-    (addCiteBtn as HTMLElement).title = "";
-  }
+  setCiteButton(doc, citeLabel(existingItems.length));
 
   if (existingItems.length > 0) {
     const sessionIO = integrationIO;
@@ -262,10 +282,7 @@ function attachCitationSession(win: Window, existingItems: any[]) {
     updateSelectionCount(doc);
   }
 
-  if (integrationIO) {
-    loadDocumentItemIdsFromCitationIO(integrationIO, { waitForFullScan: false });
-    scheduleDocumentItemIdsRefresh(win, doc, integrationIO);
-  }
+  followDocumentContext(win);
 
   const searchInput = doc.getElementById("search-input") as HTMLInputElement | null;
   searchInput?.focus();
@@ -364,12 +381,7 @@ export function openSearchDialog() {
 
   const win = openOrReuseDialogWindow(mainWindow as MainWindowWithOpenDialog, initDialogEvents);
   if ((win as any)._instantCiteInitialized) {
-    const addCiteBtn = win.document.getElementById("add-cite-btn") as HTMLElement | null;
-    if (addCiteBtn) {
-      addCiteBtn.textContent = "Add & Cite";
-      addCiteBtn.style.pointerEvents = "";
-      addCiteBtn.style.color = "";
-    }
+    setCiteButton(win.document, citeLabel());
     updateSelectionCount(win.document);
   }
 }
@@ -446,12 +458,13 @@ function initDialogEvents(win: Window) {
   declined = [];
   isFullSearchDone = false;
   if (localSearchTimer) { clearTimeout(localSearchTimer); localSearchTimer = null; }
-  if (documentItemIdsLoadTimer) { clearTimeout(documentItemIdsLoadTimer); documentItemIdsLoadTimer = null; }
   clearExistingCitationLoadTimer();
   updateSelectionCount(doc);
 
   // Restore saved source checkbox selections from preferences
   restoreSourceSelections(doc);
+  setYearPresets(doc);
+  rememberSize(win);
 
   // Apply default sort from preferences
   currentSortField = getDefaultSort();
@@ -486,11 +499,12 @@ function initDialogEvents(win: Window) {
   searchInput?.focus();
   doc.getElementById("search-btn")?.addEventListener("click", () => performFullSearch(win));
   searchInput?.addEventListener("keydown", (e) => {
-    if (e.key === "Enter") performFullSearch(win);
+    if (e.key === "Enter" && !e.ctrlKey) performFullSearch(win);
   });
   setupAdvancedSearch(win);
+  bulk = setupBulk(win, bulkHost(win));
 
-  searchInput?.addEventListener("beforeinput", () => noteReplacement(searchInput));
+  searchInput?.addEventListener("beforeinput", e => noteReplacement(searchInput, e));
 
   // Debounced local search — instant results from My Library as user types
   searchInput?.addEventListener("input", () => {
@@ -503,7 +517,8 @@ function initDialogEvents(win: Window) {
     if (!isLocalSearchEnabled()) return; // Disabled in settings
     if (localSearchTimer) clearTimeout(localSearchTimer);
     localSearchTimer = setTimeout(() => {
-      performLocalSearch(win);
+      if (!searchInput.value.trim() && onlyDocument(doc)) showCitedWorks(doc);
+      else performLocalSearch(win);
     }, 500);
   });
 
@@ -528,30 +543,7 @@ function initDialogEvents(win: Window) {
   });
 
   // Add & Cite — in integration mode: cite in Word; in standalone: just add to library
-  doc.getElementById("add-cite-btn")?.addEventListener("click", () => {
-    const btn = doc.getElementById("add-cite-btn") as HTMLElement;
-    Zotero.log("[InstantCite] Cite button clicked. integrationIO=" + !!integrationIO
-      + " acceptCb=" + !!integrationAcceptCb + " selected=" + selectedPapers.size
-      + " pointerEvents=" + (btn?.style.pointerEvents || "auto"));
-    if ((win as any)._instantCitePendingCitation && (!integrationIO || !integrationAcceptCb)) {
-      Zotero.log("[InstantCite] Cite blocked: Word citation IO is not attached yet");
-      setPendingCitationUi(doc);
-      return;
-    }
-    if (integrationIO && integrationAcceptCb) {
-      if (selectedPapers.size === 0) {
-        showNothingSelected(btn);
-        return;
-      }
-      addAndCiteSelected(win, integrationAcceptCb).catch(err => {
-        Zotero.log("[InstantCite] addAndCiteSelected error: " + err);
-        if (btn) { btn.textContent = "Retry"; btn.style.pointerEvents = ""; btn.style.color = "#d32f2f"; }
-      });
-    } else {
-      Zotero.log("[InstantCite] Standalone mode — adding to library and closing");
-      void addSelectedAndClose(win);
-    }
-  });
+  doc.getElementById("add-cite-btn")?.addEventListener("click", () => insertSelection(win, "button"));
 
   // Source tabs
   doc.querySelectorAll(".tab").forEach((tab) => {
@@ -595,6 +587,7 @@ function initDialogEvents(win: Window) {
       const toInput = doc.getElementById("year-to") as HTMLInputElement;
       if (fromInput) fromInput.value = "";
       if (toInput) toInput.value = "";
+      markYearPresets(doc);
       // Re-filter displayed results
       applyFiltersAndRender(doc);
     });
@@ -609,6 +602,7 @@ function initDialogEvents(win: Window) {
   const onYearInputChange = () => {
     // Clear preset buttons when typing custom range
     doc.querySelectorAll(".year-btn").forEach(b => b.classList.remove("active"));
+    markYearPresets(doc);
     applyFiltersAndRender(doc);
   };
   yearFrom?.addEventListener("input", onYearInputChange);
@@ -625,6 +619,20 @@ function initDialogEvents(win: Window) {
   // Open Access filter — re-filter on toggle
   doc.getElementById("oa-filter")?.addEventListener("change", () => {
     applyFiltersAndRender(doc);
+  });
+
+  // Only the works the document cites; without a text, all of them
+  doc.getElementById("document-filter")?.addEventListener("change", () => {
+    if (!searchInput?.value.trim() && (onlyDocument(doc) || !resultsQuery)) {
+      if (onlyDocument(doc)) return showCitedWorks(doc);
+      currentResults = null;
+      clearResults(doc);
+      const el = doc.getElementById("results-count");
+      if (el) el.textContent = "";
+      return;
+    }
+    if (currentResults) applyFiltersAndRender(doc);
+    else void performLocalSearch(win);
   });
 
   // Settings button (gear icon in footer)
@@ -650,52 +658,266 @@ function initDialogEvents(win: Window) {
   });
 
   // Keyboard shortcuts
+  setupDialogKeys(win, {
+    insert: () => insertSelection(win, "shift-enter"),
+    remove: key => removeSelected(doc, key),
+    move: (key, step) => reorderSelected(doc, key, step),
+    restore: () => restoreRemoved(doc),
+    documentFilter: () => toggleDocumentFilter(doc),
+    help: () => toggleShortcutHelp(doc),
+  });
+  doc.getElementById("help-btn")?.addEventListener("click", () => toggleShortcutHelp(doc));
   win.addEventListener("keydown", (e) => {
     // Handled by a panel open over the dialog, which may have closed itself already
-    if (e.defaultPrevented || doc.querySelector(".edit-overlay, #instantcite-autoupdate-overlay")) return;
-    if (e.key === "Escape") closeDialog();
+    if (e.defaultPrevented || doc.querySelector(PANELS)) return;
+    if (e.key === "Escape" && !e.repeat && !isComposing(e)) closeOnEscape(win);
     if (e.ctrlKey && e.key === "Enter") {
       e.preventDefault(); // Not also a press of the focused button
-      if ((win as any)._instantCitePendingCitation && (!integrationIO || !integrationAcceptCb)) {
-        Zotero.log("[InstantCite] Ctrl+Enter blocked: Word citation IO is not attached yet");
-        setPendingCitationUi(doc);
-        return;
-      }
-      if (integrationIO && integrationAcceptCb) {
-        addAndCiteSelected(win, integrationAcceptCb).catch(err => {
-          Zotero.log("[InstantCite] Ctrl+Enter cite error: " + err);
-          const btn = doc.getElementById("add-cite-btn") as HTMLElement;
-          if (btn) { btn.textContent = "Retry"; btn.style.pointerEvents = ""; btn.style.color = "#d32f2f"; }
-        });
-      } else {
-        void addSelectedAndClose(win);
-      }
+      if (!e.repeat && !isComposing(e)) insertSelection(win, "ctrl-enter");
     }
   });
 
   searchInput?.focus();
 }
 
-function scheduleDocumentItemIdsRefresh(win: Window, doc: Document, io: any) {
-  if (documentItemIdsLoadTimer) clearTimeout(documentItemIdsLoadTimer);
-  documentItemIdsLoadTimer = setTimeout(() => {
-    documentItemIdsLoadTimer = null;
-    loadDocumentItemIdsFromCitationIO(io, { waitForFullScan: true }).then((ids) => {
-      // Nothing to re-rank if the dialog closed, the document has no citations,
-      // or no results are on screen yet — the next search reads the now-loaded
-      // set via getDocumentItemIds() anyway.
-      if ((win as any).closed || ids.size === 0 || !currentResults) return;
-      const searchInput = doc.getElementById("search-input") as HTMLInputElement | null;
-      const query = searchInput?.value?.trim() ?? "";
-      if (!isFullSearchDone && query.length >= 2) {
-        performLocalSearch(win);
-        return;
+/** What the list mode needs of this dialog */
+function bulkHost(win: Window): Parameters<typeof setupBulk>[1] {
+  const doc = win.document;
+  const search = () => doc.getElementById("search-input") as HTMLInputElement;
+  return {
+    isSelected: paper => [...selectedPapers.values()].some(p => sameWork(p, paper)),
+    select(paper, on) {
+      if (on) return setTicked(doc, paper.id, paper);
+      for (const [key, chosen] of [...selectedPapers]) {
+        if (!originalCitationItems.has(key) && sameWork(chosen, paper)) setTicked(doc, key);
       }
-      // Full results already on screen: re-render so the freshly-loaded
-      // document tier is re-asserted (applyFiltersAndRender re-sorts by provenance).
-      renderCurrentResults(doc);
-    });
-  }, 400);
+    },
+    batch(change) {
+      batching = true;
+      try {
+        change();
+      } finally {
+        batching = false;
+        keepDetailFocus(doc, () => updateSelectionCount(doc));
+      }
+    },
+    order(papers) {
+      if (userOrdered.has(selectedPapers)) return;
+      const rank = new Map(papers.map((p, i) => [p.id, i]));
+      const entries = [...selectedPapers];
+      const listed = ([key, p]: [string, PaperResult]) => rank.has(p.id) && !originalCitationItems.has(key);
+      const sorted = entries.filter(listed).sort((a, b) => rank.get(a[1].id)! - rank.get(b[1].id)!);
+      let next = 0;
+      // The same Map: its identity says which citation it belongs to
+      selectedPapers.clear();
+      for (const entry of entries) {
+        const [key, paper] = listed(entry) ? sorted[next++] : entry;
+        selectedPapers.set(key, paper);
+      }
+    },
+    searchText(text) {
+      bulk?.close();
+      search().value = text;
+      search().focus();
+      void performFullSearch(win);
+    },
+    editText(text) {
+      bulk?.close();
+      search().value = text;
+      search().focus();
+      search().select();
+      const el = doc.getElementById("results-count");
+      if (el) el.textContent = "Edit the text, then press Enter to search with it";
+    },
+    showBulk(on) {
+      if (localSearchTimer) { clearTimeout(localSearchTimer); localSearchTimer = null; }
+      // A search under way must not draw over the list, nor the list be left under a spinner
+      fullSearchSeq++;
+      hideLoading(doc);
+      doc.querySelector(".dialog")?.classList.toggle("bulk-mode", on);
+    },
+    sources: () => [...getEnabledSources(doc)],
+  };
+}
+
+/** The citations of the document arrive after the window opens: rank what is on screen again */
+function followDocumentContext(win: Window) {
+  const doc = win.document;
+  stopFollowingContext?.();
+  const update = () => {
+    if ((win as any).closed) return;
+    showContextStatus(doc);
+    if (currentDocumentContext().status === "none") return;
+    if (currentResults) renderCurrentResults(doc);
+    else if (onlyDocument(doc)) showCitedWorks(doc);
+    else void performLocalSearch(win);
+  };
+  stopFollowingContext = onDocumentContextChange(update);
+  update();
+}
+
+const onlyDocument = (doc: Document) => !!(doc.getElementById("document-filter") as HTMLInputElement | null)?.checked;
+
+/** What the filter of cited works can do now, in a word next to it */
+function showContextStatus(doc: Document) {
+  const { status, works } = currentDocumentContext();
+  const box = doc.getElementById("document-filter") as HTMLInputElement | null;
+  const note = doc.getElementById("document-status");
+  const chip = doc.getElementById("document-chip");
+  if (chip) chip.hidden = status === "none";
+  if (box) {
+    box.disabled = status !== "ready" || works.length === 0;
+    if (box.disabled && status !== "loading") box.checked = false;
+  }
+  if (note) {
+    note.textContent = status === "loading" ? "reading citations\u2026"
+      : status === "unavailable" ? "citations not available"
+      : status === "ready" ? String(works.length) : "";
+  }
+}
+
+/** The filter without a text: everything the document cites, last cited first */
+function showCitedWorks(doc: Document) {
+  const papers = citedPapers();
+  resultsQuery = "";
+  currentResults = { papers, totalCount: papers.length, sourceCounts: {}, searchTimeMs: 0, errors: [] };
+  selectSource(doc, "all");
+  renderCurrentResults(doc);
+  const el = doc.getElementById("results-count");
+  if (el) el.textContent = papers.length + (papers.length === 1 ? " work" : " works") + " cited in this document";
+}
+
+function toggleDocumentFilter(doc: Document) {
+  const box = doc.getElementById("document-filter") as HTMLInputElement | null;
+  if (!box || box.disabled) return;
+  box.click();
+  announce(doc, box.checked ? "Only references cited in this document" : "All references");
+}
+
+/** Said to a screen reader; nothing moves */
+function announce(doc: Document, text: string) {
+  const el = doc.getElementById("announce");
+  if (el) el.textContent = text;
+}
+
+/** This year, the two before it, and 5, 10 and 15 years back */
+function setYearPresets(doc: Document) {
+  const year = new Date().getFullYear();
+  const back = [0, 1, 2, 5, 10, 15];
+  doc.querySelectorAll<HTMLElement>(".year-btn").forEach((btn, i) => {
+    btn.dataset.year = String(year - back[i]);
+    btn.textContent = "Since " + (year - back[i]);
+  });
+  markYearPresets(doc);
+}
+
+function markYearPresets(doc: Document) {
+  doc.querySelectorAll(".year-btn").forEach(b => b.setAttribute("aria-pressed", String(b.classList.contains("active"))));
+}
+
+/** A window resized by hand opens at that size the next time */
+function rememberSize(win: Window) {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const save = () => {
+    if (timer) clearTimeout(timer);
+    timer = null;
+    // Maximized or full screen is not a size to come back to
+    const state = (win as any).windowState;
+    if (state === 1 || state === 4 || !win.innerWidth || !win.innerHeight) return;
+    setPref("searchDialogWidth", win.innerWidth);
+    setPref("searchDialogHeight", win.innerHeight);
+  };
+  win.addEventListener("resize", () => {
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(save, 400);
+  });
+  win.addEventListener("unload", () => { if (timer) save(); });
+}
+
+export type InsertTrigger = "button" | "ctrl-enter" | "shift-enter";
+
+/** The one way the selection goes into the document, or into the library when there is no citation */
+function insertSelection(win: Window, trigger: InsertTrigger) {
+  const doc = win.document;
+  const session = integrationIO;
+  if (win.closed || (session && citingIO === session)) return;
+  Zotero.log("[InstantCite] Insert by " + trigger + ": integrationIO=" + !!session + " selected=" + selectedPapers.size);
+  if ((win as any)._instantCitePendingCitation && (!session || !integrationAcceptCb)) {
+    Zotero.log("[InstantCite] Insert blocked: Word citation IO is not attached yet");
+    setPendingCitationUi(doc);
+    return;
+  }
+  // The citation being edited is not in the selection yet: sending it now would drop its references
+  if (existingCitationLoadTimer) return;
+  // The button outside a citation also closes an empty dialog; Shift+Enter never does
+  if (selectedPapers.size === 0 && (session || trigger === "shift-enter")) {
+    showNothingSelected(doc);
+    return;
+  }
+  // What is still being looked up is not part of this insertion
+  bulk?.cancel();
+  const failed = (err: unknown) => {
+    Zotero.log("[InstantCite] Insert error: " + err);
+    setCiteButton(doc, "Retry", { color: "#d32f2f" });
+  };
+  if (session && integrationAcceptCb) addAndCiteSelected(win, integrationAcceptCb).catch(failed);
+  else addSelectedAndClose(win).catch(failed);
+}
+
+/** A short message where the number of selected references stands */
+function footerNote(doc: Document, text: string) {
+  const el = doc.getElementById("selection-count");
+  if (!el) return;
+  el.textContent = text;
+  if (noteTimer) clearTimeout(noteTimer);
+  noteTimer = setTimeout(() => {
+    noteTimer = null;
+    escapeWarned = null;
+    el.textContent = selectedPapers.size + " selected";
+  }, 4000);
+}
+
+/** Two or more references the user chose are not thrown away by one key */
+function closeOnEscape(win: Window) {
+  const chosen = [...selectedPapers.keys()].filter(k => !originalCitationItems.has(k));
+  const state = JSON.stringify([...selectedPapers.keys()]);
+  if (chosen.length >= 2 && escapeWarned !== state) {
+    escapeWarned = state;
+    footerNote(win.document, "Press Esc again to discard " + chosen.length + " references");
+    return;
+  }
+  closeDialogWindow(win);
+}
+
+function reorderSelected(doc: Document, key: string, step: -1 | 1) {
+  if (selectionInUse(doc)) return;
+  // A citation already in the document stays sorted by its style unless it was not sorted before
+  if (originalCitationItems.size > 0 && integrationIO?.sortable && !integrationIO.citation?.properties?.unsorted) {
+    footerNote(doc, "This citation is sorted by its style");
+    return;
+  }
+  if (!moveSelected(selectedPapers, key, step, k => originalCitationItems.has(k))) return;
+  userOrdered.add(selectedPapers);
+  markCitationChanged();
+  updateSelectionCount(doc);
+  announce(doc, "Moved to position " + ([...selectedPapers.keys()].indexOf(key) + 1) + " of " + selectedPapers.size);
+}
+
+function restoreRemoved(doc: Document) {
+  if (selectionInUse(doc)) return;
+  let last = removed.pop();
+  while (last && (last.selection !== selectedPapers || selectedPapers.has(last.key))) last = removed.pop();
+  if (!last) return;
+  const { key, paper, index } = last;
+  declined = declined.filter(p => p !== paper);
+  const entries = [...selectedPapers];
+  entries.splice(index, 0, [key, paper]);
+  selectedPapers.clear();
+  for (const [k, p] of entries) selectedPapers.set(k, p);
+  setTicked(doc, key, paper);
+  syncExistingCards(doc);
+  const row = Array.from(doc.querySelectorAll<HTMLElement>(".citation-detail-row")).find(r => r.dataset.paperKey === key);
+  row?.querySelector<HTMLElement>(".citation-detail-remove")?.focus();
 }
 
 /** Load existing citation items when editing an existing citation in Word.
@@ -977,6 +1199,7 @@ function wireExistingCard(
   doc: Document, card: HTMLElement, checkbox: HTMLInputElement, paperKey: string, paper: PaperResult,
 ) {
   card.dataset.paperKey = paperKey;
+  checkbox.setAttribute("aria-label", "Keep in the citation: " + paper.title);
   selectedPapers.set(paperKey, paper);
   const update = () => {
     card.classList.toggle("selected", checkbox.checked);
@@ -1717,7 +1940,7 @@ function openEditDialog(doc: Document, zoteroItem: any, card: HTMLElement) {
   const keyHandler = (e: KeyboardEvent) => {
     e.stopPropagation();
     if (e.key === "Escape") { e.preventDefault(); closeModal(); }
-    if (e.key === "Enter" && (e.target as HTMLElement)?.tagName !== "TEXTAREA") {
+    if (e.key === "Enter" && (e.target as HTMLElement)?.localName !== "textarea") {
       e.preventDefault();
       saveAndClose();
     }
@@ -1842,12 +2065,13 @@ async function performLocalSearch(win: Window) {
 
   const seq = fullSearchSeq;
   try {
-    const localResult = await searchZoteroLocal({ query, prioritizedItemIds: getDocumentItemIds() });
+    const localResult = await searchZoteroLocal({ query, documentContext: currentDocumentContext() });
     // A full search started or finished meanwhile, or the text changed: these results are stale
     if (isFullSearchDone || seq !== fullSearchSeq) return;
     if ((doc.getElementById("search-input") as HTMLInputElement)?.value?.trim() !== query) return;
 
-    if (localResult.results.length > 0) {
+    if (localResult.results.length > 0 || citedPapers(query).length > 0) {
+      resultsQuery = query;
       currentResults = {
         papers: localResult.results,
         totalCount: localResult.results.length,
@@ -1861,7 +2085,7 @@ async function performLocalSearch(win: Window) {
 
       const el = doc.getElementById("results-count");
       if (el) {
-        el.textContent = localResult.results.length + " from My Library — press Search for online results";
+        el.textContent = shownCount + " from My Library — press Search for online results";
       }
       selectObviousResult(doc, query, undefined, true);
     }
@@ -1902,7 +2126,7 @@ function setupAdvancedSearch(win: Window) {
   for (const id of ADVANCED_FIELD_IDS) {
     const el = doc.getElementById(id);
     el?.addEventListener("keydown", (e: Event) => {
-      if ((e as KeyboardEvent).key === "Enter") performFullSearch(win);
+      if ((e as KeyboardEvent).key === "Enter" && !(e as KeyboardEvent).ctrlKey) performFullSearch(win);
     });
     el?.addEventListener("input", refreshToggle);
     el?.addEventListener("input", () => {
@@ -1910,7 +2134,7 @@ function setupAdvancedSearch(win: Window) {
       declined = [];
       if (id === "adv-identifier") followTyping(doc, id);
     });
-    if (id === "adv-identifier") el?.addEventListener("beforeinput", () => noteReplacement(el as HTMLInputElement));
+    if (id === "adv-identifier") el?.addEventListener("beforeinput", e => noteReplacement(el as HTMLInputElement, e as InputEvent));
     el?.addEventListener("change", refreshToggle);
   }
 
@@ -1941,6 +2165,9 @@ function readAdvancedFields(doc: Document): {
 
 async function performFullSearch(win: Window, autoSelect = true) {
   const doc = win.document;
+  const typed = (doc.getElementById("search-input") as HTMLInputElement)?.value?.trim() ?? "";
+  // Several identifiers or references are a list, not one query
+  if (!readAdvancedFields(doc).fields && bulk?.takeQuery(typed)) return;
   const query = (doc.getElementById("search-input") as HTMLInputElement)?.value?.trim() ?? "";
   const advanced = readAdvancedFields(doc);
   // A type or year alone is a filter, not a search: something must name the work.
@@ -1956,9 +2183,13 @@ async function performFullSearch(win: Window, autoSelect = true) {
   const seq = ++fullSearchSeq;
   selectSource(doc, "all");
   showLoading(doc);
+  const status = doc.getElementById("results-count");
+  if (status) status.textContent = "Searching\u2026";
 
-  const options: SearchOptions = { query, maxResults: getMaxResults(), prioritizedItemIds: getDocumentItemIds() };
+  const options: SearchOptions = { query, maxResults: getMaxResults(), documentContext: currentDocumentContext() };
   if (advanced.fields) options.fields = advanced.fields;
+
+  const plainQuery = f ? "" : query;
 
   const years = getYearFilter(doc);
   if (years.from) options.yearFrom = years.from;
@@ -1984,12 +2215,14 @@ async function performFullSearch(win: Window, autoSelect = true) {
   try {
     const finalResults = await orchestrateSearch(options, (progress) => {
       if (seq !== fullSearchSeq) return;
+      resultsQuery = plainQuery;
       showPartialResults(doc, progress);
     }, (operation, needs) => askUser(operation, needs, win),
       () => win.closed || seq !== fullSearchSeq ||
         ((doc.getElementById("search-input") as HTMLInputElement | null)?.value?.trim() ?? "") !== query);
     if (seq !== fullSearchSeq) return;
     currentResults = finalResults;
+    resultsQuery = plainQuery;
     isFullSearchDone = true;
     selectSource(doc, "all");
     // Don't clear selectedPapers — keep existing citation selections
@@ -1999,25 +2232,30 @@ async function performFullSearch(win: Window, autoSelect = true) {
     const el = doc.getElementById("results-count");
     if (el) {
       const timeStr = (currentResults.searchTimeMs / 1000).toFixed(1) + "s";
-      const outcome = describeOutcome(currentResults);
+      // The note about a missing token must not hide a source that failed
+      const outcome = describeOutcome(currentResults.errors.length ? { ...currentResults, unconfigured: undefined } : currentResults);
       const onlyRefused = currentResults.refused && !currentResults.doiFallback && currentResults.papers.length === 0;
       if (currentResults.invalid || onlyRefused || currentResults.noSource) {
         el.textContent = outcome;
       } else if (currentResults.doiFallback) {
         // The DOI itself did not match; what is listed comes from a text search
         el.textContent = (outcome ?? "DOI not found in CrossRef or PubMed") + " \u2014 showing " +
-          shownCount + " text-search results in " + timeStr;
+          shownCount + " text-search result" + (shownCount === 1 ? "" : "s") + " in " + timeStr;
       } else if (outcome) {
-        el.textContent = outcome + " \u2014 " + shownCount + " results in " + timeStr;
+        el.textContent = outcome + " \u2014 " + resultsText(shownCount) + " in " + timeStr;
       } else if (currentResults.errors.length > 0) {
         const errInfo = currentResults.errors.map(e => e.source + ": " + describeError(e.error)).join("; ");
-        el.textContent = "Incomplete search (" + errInfo + ") \u2014 " + shownCount +
-          (shownCount === 1 ? " result in " : " results in ") + timeStr;
+        el.textContent = "Incomplete search (" + errInfo + ") \u2014 " + resultsText(shownCount) + " in " + timeStr;
       } else if (currentResults.localSufficient) {
         el.textContent = shownCount + " found in My Library \u2014 " + timeStr;
       }
     }
-    if (!win.closed && autoSelect) selectObviousResult(doc, query, f);
+    if (!win.closed && autoSelect) {
+      selectObviousResult(doc, query, f);
+      // Ticked for the user: the next reference can be typed over this text
+      const input = doc.getElementById("search-input") as HTMLInputElement | null;
+      if (autoPick?.field === "search-input" && autoPick.text === query && doc.activeElement === input) input?.select();
+    }
   } catch (err) {
     if (seq !== fullSearchSeq || win.closed) return;
     clearResults(doc);
@@ -2036,23 +2274,23 @@ function showPartialResults(doc: Document, progress: SearchProgress) {
   // Nothing yet: leave the spinner rather than a premature "No results found".
   if (progress.papers.length === 0 && progress.pending.length > 0) {
     const status = doc.getElementById("results-count");
-    if (status && progress.notice) status.textContent = progress.notice;
+    if (status) status.textContent = progress.notice ?? "still searching: " + progress.pending.join(", ");
+    updateSourceTabs(doc, progress.sourceCounts, 0, progress.pending, progress.unconfigured);
     return;
   }
 
-  const container = doc.getElementById("results-container");
-  const scrollTop = container?.scrollTop ?? 0;
   currentResults = progress;
-  updateSourceTabs(doc, progress.sourceCounts, progress.totalCount);
-  renderCurrentResults(doc);
-  if (container) container.scrollTop = scrollTop;
+  updateSourceTabs(doc, progress.sourceCounts, progress.totalCount, progress.pending, progress.unconfigured);
+  keepRow(doc, () => renderCurrentResults(doc), true);
 
   const el = doc.getElementById("results-count");
   if (el && progress.pending.length > 0) {
-    el.textContent = shownCount + " results so far • " +
+    el.textContent = resultsText(shownCount) + " so far • " +
       (progress.notice ?? "still searching: " + progress.pending.join(", "));
   }
 }
+
+const resultsText = (n: number) => n + (n === 1 ? " result" : " results");
 
 /** Get the active year filter range from UI state */
 function getYearFilter(doc: Document): { from?: number; to?: number } {
@@ -2094,10 +2332,14 @@ function applyFiltersAndRender(doc: Document) {
   const yearFilter = getYearFilter(doc);
   const oaOnly = (doc.getElementById("oa-filter") as HTMLInputElement)?.checked ?? false;
 
-  // A pasted web link has no checkbox of its own, so nothing could turn it back on.
+  // A pasted web link and a work only the document holds have no checkbox, so nothing could turn them back on.
   enabledSources.add("Web");
+  enabledSources.add("Document");
 
-  let filtered = sortPapers(currentResults.papers);
+  const context = currentDocumentContext();
+  const papers = withCitedMatches(currentResults.papers, resultsQuery);
+  let filtered = sortPapers(papers);
+  if (onlyDocument(doc)) filtered = filtered.filter(p => context.find(p));
 
   // Filter by source checkboxes
   filtered = filtered.filter(p => p.sources.some(s => enabledSources.has(s)));
@@ -2121,7 +2363,7 @@ function applyFiltersAndRender(doc: Document) {
   }
 
   // Update source tab counts based on checkbox-enabled + year-filtered results
-  const filteredForCounts = currentResults.papers.filter(p => {
+  const filteredForCounts = papers.filter(p => {
     if (!p.sources.some(s => enabledSources.has(s))) return false;
     if (yearFilter.from && p.year < yearFilter.from) return false;
     if (yearFilter.to && p.year > yearFilter.to) return false;
@@ -2136,7 +2378,8 @@ function applyFiltersAndRender(doc: Document) {
       }
     }
   }
-  updateSourceTabs(doc, newCounts, filteredForCounts.length);
+  const { pending } = currentResults as Partial<SearchProgress>;
+  updateSourceTabs(doc, newCounts, filteredForCounts.length, pending, currentResults.unconfigured);
   // Reset counts for disabled sources to 0
   doc.querySelectorAll(".source-checkbox").forEach((cb) => {
     const checkbox = cb as HTMLInputElement;
@@ -2150,24 +2393,23 @@ function applyFiltersAndRender(doc: Document) {
   // Update results count
   const el = doc.getElementById("results-count");
   if (el) {
-    const total = currentResults.papers.length;
+    const total = papers.length;
     if (filtered.length < total) {
-      el.textContent = filtered.length + " of " + total + " results (filtered)";
+      el.textContent = filtered.length + " of " + resultsText(total) + " (filtered)";
     } else {
-      el.textContent = total + " results";
+      el.textContent = resultsText(total);
     }
   }
 
-  // Re-assert the tiers after filtering and after any manual sort: items cited
-  // in the current document first, then the local library, then the internet.
-  const docItemIds = getDocumentItemIds();
-  filtered = sortByProvenance(filtered, docItemIds);
+  // Re-assert the tiers after filtering and after any manual sort: the identifier
+  // searched for, cited in the document, the local library, the internet.
+  filtered = sortByProvenance(filtered, context, exactMatcher(readAdvancedFields(doc).fields?.identifier || resultsQuery));
   shownCount = filtered.length;
   shownPapers = filtered;
 
   const selectedIds = new Set(selectedPapers.keys());
-  renderResults(doc, filtered, createSelectHandler(doc), onCardAction, selectedIds,
-    docItemIds.size > 0 ? docItemIds : undefined);
+  keepRow(doc, () => renderResults(doc, filtered, createSelectHandler(doc), onCardAction, selectedIds,
+    paper => context.find(paper)?.count ?? false));
 }
 
 function renderCurrentResults(doc: Document) {
@@ -2220,8 +2462,8 @@ function exactResult(type: string, value: string): PaperResult | undefined {
       : p.openalexId?.toLowerCase() === value.toLowerCase());
   const best = exact.find(p => (p as any)._zoteroItemId) ?? exact[0];
   // Volumes and packages share an ISBN under titles that look alike
-  const agree = type === "ISBN" ? sameTitle : titlesAgree;
-  const doubt = exact.some(p => p.conflicting || otherEdition(best, p) || !agree(best.title, p.title)
+  const doubt = exact.some(p => p.conflicting || otherEdition(best, p)
+    || (type === "ISBN" ? exact.some(o => !sameBook(o.title, p.title)) : !titlesAgree(best.title, p.title))
     // One of the numbers of a volume can be that of the whole set
     || (type === "ISBN" && !!p.volume && isbnsOf(p.isbn).length > 1));
   return doubt ? undefined : best;
@@ -2232,7 +2474,7 @@ const wordsOf = (text: string) => text.toLowerCase().split(/[^\p{L}\p{N}]+/u).fi
 /** What is being cited, added, merged or edited must not change underneath */
 function selectionInUse(doc: Document): boolean {
   return !!citingIO || !!adding || preparingMerge === doc
-    || !!doc.querySelector(".edit-overlay, #instantcite-autoupdate-overlay");
+    || !!doc.querySelector(PANELS);
 }
 
 /**
@@ -2258,7 +2500,9 @@ function selectObviousResult(doc: Document, query: string, fields?: AdvancedFiel
     // The sources showed that the item ticked while typing may be another work
     if (!pick && shownPapers.some(p => p.conflicting && p.id === autoPick?.id)) dropPick(doc);
   } else if (!type && !typing && currentResults?.papers.length === 1 && currentResults.errors.length === 0) {
-    if (!shownPapers[0]?.conflicting) pick = shownPapers[0];
+    // Works the document cites may have joined the list: then it is not the only one
+    const [only] = shownPapers;
+    if (shownPapers.length === 1 && only.id === currentResults.papers[0].id && !only.conflicting) pick = only;
   }
   if (!pick || [...selectedPapers.values(), ...declined].some(p => sameWork(p, pick!))) return;
 
@@ -2277,9 +2521,10 @@ function dropSupersededPick(doc: Document, field: string, ref?: string, words?: 
   if (replaced) dropPick(doc);
 }
 
-function noteReplacement(input: HTMLInputElement) {
+function noteReplacement(input: HTMLInputElement, event: InputEvent) {
   const { value, selectionStart, selectionEnd } = input;
-  replacesAll = value.slice(selectionStart ?? 0, selectionEnd ?? 0).trim() === value.trim();
+  // Undo takes back what was typed or pasted, also when the text is still selected after a search
+  replacesAll = !/^history/.test(event.inputType ?? "") && value.slice(selectionStart ?? 0, selectionEnd ?? 0).trim() === value.trim();
 }
 
 /**
@@ -2646,9 +2891,7 @@ async function addSelected(doc: Document): Promise<number> {
 
 function showAddFailure(btn: HTMLElement | null, failed: number) {
   if (!btn) return;
-  btn.textContent = failed + (failed === 1 ? " paper" : " papers") + " not added. Retry";
-  btn.style.color = "#d32f2f";
-  btn.style.pointerEvents = "";
+  setCiteButton(btn.ownerDocument, failed + (failed === 1 ? " paper" : " papers") + " not added. Retry", { color: "#d32f2f" });
 }
 
 /** Outside a citation: add the selected papers and close, or stay open when some failed. */
@@ -2772,15 +3015,12 @@ async function handleMergeSelected(win: Window, doc: Document) {
   });
 }
 
-function showNothingSelected(btn: HTMLElement | null) {
-  if (!btn) return;
-  btn.textContent = "No papers selected!";
-  btn.style.color = "#d32f2f";
+function showNothingSelected(doc: Document) {
+  setCiteButton(doc, "No papers selected!", { color: "#d32f2f" });
   if (feedbackTimer) clearTimeout(feedbackTimer);
   feedbackTimer = setTimeout(() => {
     feedbackTimer = null;
-    btn.textContent = originalCitationItems.size > 0 ? "Update Citation" : "Cite Selected";
-    btn.style.color = "";
+    setCiteButton(doc, citeLabel());
   }, 2000);
 }
 
@@ -2808,13 +3048,13 @@ async function citeSelected(
   // Guard: verify integration state is still valid (could be cleared by race condition)
   if (!integrationIO || !integrationAcceptCb) {
     Zotero.log("[InstantCite] addAndCiteSelected: integration state already cleared (race condition?)");
-    if (citeBtn) { citeBtn.textContent = "Integration lost — retry"; citeBtn.style.color = "#d32f2f"; citeBtn.style.pointerEvents = ""; }
+    setCiteButton(doc, "Integration lost — retry", { color: "#d32f2f" });
     return;
   }
 
   if (selectedPapers.size === 0) {
     Zotero.log("[InstantCite] addAndCiteSelected: no papers selected, nothing to cite");
-    showNothingSelected(citeBtn);
+    showNothingSelected(doc);
     return;
   }
 
@@ -2822,10 +3062,7 @@ async function citeSelected(
   if (feedbackTimer) { clearTimeout(feedbackTimer); feedbackTimer = null; }
 
   // Visual feedback + block double-clicks
-  if (citeBtn) {
-    citeBtn.textContent = "Citing...";
-    citeBtn.style.pointerEvents = "none";
-  }
+  setCiteButton(doc, "Citing...", { busy: true });
 
   Zotero.log("[InstantCite] Citing " + selectedPapers.size + " selected papers");
   const existing: Array<{ index: number; item: Record<string, any> }> = [];
@@ -2850,6 +3087,15 @@ async function citeSelected(
       existing.push({ index: original.index, item });
       continue;
     }
+
+    // Cited elsewhere in the document: the same way, or the bibliography would list it twice
+    const cited = citationItemFor(paper);
+    if (cited) {
+      added.push({ signature: citationPropsSignature(props), item: props ? applyCitationProps(cited, props) : cited });
+      continue;
+    }
+    // Without an address and its data Zotero could not store it, and it is never imported
+    if ((paper as any)._documentReference) { failed++; continue; }
 
     let itemId: number;
     if ((paper as any)._zoteroItemId) {
@@ -2896,7 +3142,7 @@ async function citeSelected(
   // and that no other citation has taken its place
   if (integrationIO !== session || !integrationAcceptCb) {
     Zotero.log("[InstantCite] WARNING: integration state cleared during async cite! Citation may not be inserted.");
-    if (citeBtn) { citeBtn.textContent = "Integration lost"; citeBtn.style.color = "#d32f2f"; citeBtn.style.pointerEvents = ""; }
+    setCiteButton(doc, "Integration lost", { color: "#d32f2f" });
     return;
   }
 
@@ -2907,8 +3153,17 @@ async function citeSelected(
   }
 
   if (uniqueItems.length > 0) {
+    // An order the user chose must not be undone by a style that sorts
+    const ordered = userOrdered.has(selectedPapers) && session.sortable ? session.citation : null;
+    const properties = ordered?.properties;
+    if (ordered) ordered.properties = { ...properties, unsorted: true };
     // When Zotero does not take it, the error reaches the button as "Retry" and the citation stays open
-    acceptCitation(uniqueItems);
+    try {
+      acceptCitation(uniqueItems);
+    } catch (err) {
+      if (ordered) ordered.properties = properties;
+      throw err;
+    }
     Zotero.log("[InstantCite] acceptCitation completed successfully");
     clearIntegrationState();
   } else {
@@ -2930,6 +3185,7 @@ function syncExistingCards(doc: Document) {
 }
 
 function updateSelectionCount(doc: Document) {
+  if (batching) return;
   const el = doc.getElementById("selection-count");
   if (el) el.textContent = selectedPapers.size + " selected";
 
@@ -2945,6 +3201,7 @@ function updateSelectionCount(doc: Document) {
   }
 
   updateMergeButton(doc);
+  bulk?.refresh();
 }
 
 /** Merge button: visible when 2+ different references are selected */
@@ -3016,6 +3273,7 @@ function removeSelected(doc: Document, key: string) {
   if (autoPick?.id === key) autoPick = null; // The user has decided about it
   declined.push(paper);
   const index = Array.from(selectedPapers.keys()).indexOf(key);
+  removed.push({ selection: selectedPapers, key, paper, index });
   setTicked(doc, key);
   syncExistingCards(doc);
   // The button is gone: the keyboard goes on from its neighbour
@@ -3040,6 +3298,7 @@ function renderCitationDetailsPanel(doc: Document) {
     const props = getCitationProps(key);
     const row = doc.createElement("div");
     row.className = "citation-detail-row";
+    row.setAttribute("role", "listitem");
     row.addEventListener("input", markCitationChanged);
     row.addEventListener("change", markCitationChanged);
 
@@ -3061,6 +3320,10 @@ function renderCitationDetailsPanel(doc: Document) {
     removeBtn.addEventListener("click", () => removeSelected(doc, key));
     row.appendChild(removeBtn);
     row.appendChild(titleSpan);
+    if (integrationIO && selectedPapers.size > 1 && !originalCitationItems.has(key)) {
+      row.appendChild(moveButton(doc, key, -1, shownTitle));
+      row.appendChild(moveButton(doc, key, 1, shownTitle));
+    }
     if (!integrationIO) {
       row.classList.add("title-only");
       list.appendChild(row);
@@ -3079,6 +3342,7 @@ function renderCitationDetailsPanel(doc: Document) {
     prefixInput.className = "citation-detail-input prefix-input";
     prefixInput.value = props.prefix;
     prefixInput.placeholder = "e.g. see ";
+    prefixInput.setAttribute("aria-label", "Prefix for " + shownTitle);
     prefixInput.addEventListener("input", () => { props.prefix = prefixInput.value; });
     prefixField.appendChild(prefixInput);
     row.appendChild(prefixField);
@@ -3088,6 +3352,7 @@ function renderCitationDetailsPanel(doc: Document) {
     locTypeField.className = "citation-detail-field";
     const locSelect = doc.createElement("select");
     locSelect.className = "citation-detail-select";
+    locSelect.setAttribute("aria-label", "Kind of locator for " + shownTitle);
     const labels = LOCATOR_LABELS.some(opt => opt.value === props.label)
       ? LOCATOR_LABELS
       : [{ value: props.label, label: props.label }, ...LOCATOR_LABELS]; // Set elsewhere, shown as it is
@@ -3110,6 +3375,7 @@ function renderCitationDetailsPanel(doc: Document) {
     locInput.className = "citation-detail-input locator-input";
     locInput.value = props.locator;
     locInput.placeholder = "e.g. 23-45";
+    locInput.setAttribute("aria-label", "Page or other locator for " + shownTitle);
     locInput.addEventListener("input", () => { props.locator = locInput.value; });
     locField.appendChild(locInput);
     row.appendChild(locField);
@@ -3126,6 +3392,7 @@ function renderCitationDetailsPanel(doc: Document) {
     suffixInput.className = "citation-detail-input suffix-input";
     suffixInput.value = props.suffix;
     suffixInput.placeholder = "e.g. , table 3";
+    suffixInput.setAttribute("aria-label", "Suffix for " + shownTitle);
     suffixInput.addEventListener("input", () => { props.suffix = suffixInput.value; });
     suffixField.appendChild(suffixInput);
     row.appendChild(suffixField);
@@ -3136,6 +3403,7 @@ function renderCitationDetailsPanel(doc: Document) {
     const suppressCheck = doc.createElement("input") as HTMLInputElement;
     suppressCheck.type = "checkbox";
     suppressCheck.checked = props.suppressAuthor;
+    suppressCheck.setAttribute("aria-label", "Omit author for " + shownTitle);
     suppressCheck.addEventListener("change", () => { props.suppressAuthor = suppressCheck.checked; });
     suppressField.appendChild(suppressCheck);
     const suppressLabel = doc.createElement("span");
@@ -3151,6 +3419,27 @@ function renderCitationDetailsPanel(doc: Document) {
     const added = (Array.from(list.children) as HTMLElement[]).some(r => !shown.has(r.dataset.paperKey));
     panel.scrollTop = added ? panel.scrollHeight : scrollTop;
   }
+}
+
+/** Up or down among the new references; Alt+arrows do the same, so Tab passes these by */
+function moveButton(doc: Document, key: string, step: -1 | 1, title: string): HTMLElement {
+  const button = doc.createElement("button");
+  button.type = "button";
+  button.className = "citation-detail-move";
+  button.dataset.step = String(step);
+  button.tabIndex = -1;
+  button.textContent = step < 0 ? "\u25B2" : "\u25BC";
+  button.title = step < 0 ? "Move up (Alt+Up)" : "Move down (Alt+Down)";
+  button.setAttribute("aria-label", (step < 0 ? "Move up: " : "Move down: ") + title);
+  const keys = [...selectedPapers.keys()];
+  const beyond = step < 0 ? keys.slice(0, keys.indexOf(key)) : keys.slice(keys.indexOf(key) + 1);
+  if (!beyond.some(k => !originalCitationItems.has(k))) button.setAttribute("aria-disabled", "true");
+  button.addEventListener("click", () => {
+    reorderSelected(doc, key, step);
+    const row = Array.from(doc.querySelectorAll<HTMLElement>(".citation-detail-row")).find(r => r.dataset.paperKey === key);
+    row?.querySelector<HTMLElement>(`.citation-detail-move[data-step="${step}"]`)?.focus();
+  });
+  return button;
 }
 
 /** Save current source checkbox states to preferences */

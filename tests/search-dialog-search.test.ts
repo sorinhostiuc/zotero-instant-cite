@@ -35,7 +35,7 @@ vi.mock("../src/modules/preferences", () => ({
 }));
 vi.mock("../src/modules/auto-updater", () => ({ findAndMergeUpdates: vi.fn(), applyAutoUpdates: vi.fn(), showPreviewModal: vi.fn() }));
 vi.mock("../src/modules/dedup-dialog", () => ({ openMergeDialog: vi.fn() }));
-vi.mock("../src/modules/integration-patch", () => ({ getDocumentItemIds: vi.fn(() => new Set()), loadDocumentItemIdsFromCitationIO: vi.fn() }));
+vi.mock("../src/modules/integration-patch", () => ({}));
 
 import { openSearchDialog } from "../src/modules/search-dialog";
 import { orchestrateSearch } from "../src/modules/search-orchestrator";
@@ -160,7 +160,7 @@ describe("how a lookup ended", () => {
     answer([2022], { doiFallback: true, lookup: lookup([{ source: "CrossRef", error: "Request timeout" }]) });
     const doc = openDialog();
     await search(doc, "10.1234/abc");
-    expect(counter(doc)).toMatch(/^DOI could not be checked.*CrossRef: timed out.*showing 1 text-search results/);
+    expect(counter(doc)).toMatch(/^DOI could not be checked.*CrossRef: timed out.*showing 1 text-search result/);
   });
 
   it("names a rate limited source next to the results of the others", async () => {
@@ -227,7 +227,7 @@ describe("a source waiting out a rate limit", () => {
 
 describe("source checkboxes", () => {
   it("sends none, not all, when every source is unchecked", async () => {
-    prefs.disabled = ["Zotero", "PubMed", "EuropePMC", "CrossRef", "OpenAlex", "DOAJ", "OpenLibrary", "LoC", "BCUB", "ECHR", "EUR-Lex", "RO-Lex", "CourtListener"];
+    prefs.disabled = ["Zotero", "PubMed", "EuropePMC", "CrossRef", "OpenAlex", "DOAJ", "OpenLibrary", "LoC", "BCUB", "ECHR", "EUR-Lex", "RO-Lex", "CourtListener", "OpenAIRE", "DataCite"];
     const doc = openDialog();
     expect((await search(doc)).sources).toEqual([]);
   });

@@ -5,6 +5,7 @@
 
 import { UNKNOWN_TYPE } from "./utils/match";
 import type { PaperResult } from "./api/types";
+import { zoteroItemToPaperResult } from "./api/zotero-local";
 import {
   applyAutoUpdates, findAndMergeUpdates, showPreviewModal, type AutoUpdateResult, type FieldDiff,
 } from "./auto-updater";
@@ -98,7 +99,10 @@ export async function runSingleUpdate(
   }
 
   const access = new SourceAccess(undefined, askFrom(doc.defaultView, () => op.cancelled));
-  const result = await findAndMergeUpdates(paper, item ? factsOf(item) : undefined, access);
+  // The card of a library item also shows what the sources added to it: compared with that, nothing would be missing
+  const held = item && known === item.id && paper.sources.length > 1 ? zoteroItemToPaperResult(item) : paper;
+  const sought = { ...held, doi: held.doi || paper.doi, pmid: held.pmid || paper.pmid, isbn: held.isbn || paper.isbn };
+  const result = await findAndMergeUpdates(sought, item ? factsOf(item) : undefined, access, held);
   ensureActive(op);
   if (result.refused) return { ...outcome, status: "skipped", item, lines: [result.refused] };
   if (result.diffs.length === 0 && !result.legislativeMatch) return outcome;

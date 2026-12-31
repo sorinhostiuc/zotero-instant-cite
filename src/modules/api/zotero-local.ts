@@ -1,5 +1,7 @@
 import type { PaperResult, SearchResponse } from "./types";
-import { sortItemIdsByDocumentPriority } from "../utils/document-priority";
+import type { DocumentContext } from "../contracts";
+import { getPaperZoteroItemId, sortByProvenance } from "../utils/document-priority";
+import { rankResults } from "../utils/relevance";
 import { detectQueryType } from "../utils/query-detector";
 import { sameDoi } from "../utils/doi";
 import { isbnForms } from "../utils/isbn";
@@ -37,12 +39,25 @@ export function addQueryCondition(search: any, query: string, isbn?: string): vo
   search.addCondition("quicksearch-titleCreatorYear", "contains", query);
 }
 
-export function selectLocalSearchItemIds(
-  itemIds: number[],
-  prioritizedItemIds?: Set<number>,
-  maxResults = 100,
-): number[] {
-  return sortItemIdsByDocumentPriority(itemIds.slice(0, maxResults), prioritizedItemIds);
+const MAX_LOCAL_RESULTS = 100;
+/** Zotero returns matches in the order of its database; past this many, the rest are not compared */
+const MAX_RANKED = 3000;
+
+/**
+ * The most relevant matches, and every one cited in the document however many
+ * there are: Zotero's own order says nothing about either.
+ */
+export function selectLocalResults(
+  papers: PaperResult[],
+  query: string,
+  cited?: DocumentContext | Set<number>,
+  maxResults = MAX_LOCAL_RESULTS,
+): PaperResult[] {
+  const isCited = (paper: PaperResult) => !cited ? false
+    : "find" in cited ? !!cited.find(paper) : cited.has(getPaperZoteroItemId(paper) ?? 0);
+  let others = 0;
+  const kept = rankResults(papers, query).filter(paper => isCited(paper) || others++ < maxResults);
+  return sortByProvenance(kept, cited);
 }
 
 /**
@@ -101,6 +116,7 @@ export async function searchZoteroLocal(options: {
   yearFrom?: number;
   yearTo?: number;
   prioritizedItemIds?: Set<number>;
+  documentContext?: DocumentContext;
 }): Promise<SearchResponse> {
   const start = Date.now();
 
@@ -129,13 +145,12 @@ export async function searchZoteroLocal(options: {
     return { source: "Zotero", results: [], totalCount: 0, searchTimeMs: Date.now() - start, notice };
   }
 
-  // Limit to first 100 items to avoid freezing Zotero with large libraries
-  const MAX_LOCAL_RESULTS = 100;
-  // Keep Zotero's own ordering intact while limiting the set, then move cited
-  // items to the top inside that preserved window. This avoids pushing relevant
-  // results out of the top 100 just because they are not already in the doc.
-  const limitedIds = selectLocalSearchItemIds(itemIds, options.prioritizedItemIds, MAX_LOCAL_RESULTS);
-  const items = await Zotero.Items.getAsync(limitedIds);
+  const citedIds = options.documentContext?.itemIds ?? options.prioritizedItemIds;
+  const pool = itemIds.length <= MAX_RANKED ? itemIds
+    : [...itemIds.filter(id => citedIds?.has(id)), ...itemIds.filter(id => !citedIds?.has(id)).slice(0, MAX_RANKED)];
+  const items = await Zotero.Items.getAsync(pool);
+  // Items of a library not opened since Zotero started come without their fields
+  await (Zotero.Items as any).loadDataTypes(items);
 
   const results: PaperResult[] = [];
   for (const item of items) {
@@ -153,14 +168,14 @@ export async function searchZoteroLocal(options: {
 
   return {
     source: "Zotero",
-    results,
+    results: selectLocalResults(results, options.query, options.documentContext ?? options.prioritizedItemIds),
     totalCount: itemIds.length,
     searchTimeMs: Date.now() - start,
     notice,
   };
 }
 
-function zoteroItemToPaperResult(item: any): PaperResult {
+export function zoteroItemToPaperResult(item: any): PaperResult {
   const creators = item.getCreators() || [];
   const authors = creators
     .filter((c: any) => c.creatorTypeID === Zotero.CreatorTypes.getID("author") || creators.length <= 2)

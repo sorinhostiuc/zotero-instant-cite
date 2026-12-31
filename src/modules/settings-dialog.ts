@@ -81,6 +81,18 @@ export function openSettingsDialog(doc: Document, onClose?: () => void) {
     sourcesGrid.appendChild(wrapper);
   }
   sourcesSection.appendChild(sourcesGrid);
+
+  // The OpenAIRE licence asks for the source to be named
+  const credit = doc.createElement("div");
+  credit.className = "settings-description";
+  credit.style.marginTop = "6px";
+  credit.textContent = "OpenAIRE records come from the OpenAIRE Graph: ";
+  const link = doc.createElement("a");
+  link.href = "https://graph.openaire.eu/";
+  link.textContent = "graph.openaire.eu";
+  link.addEventListener("click", (e) => { e.preventDefault(); Zotero.launchURL(link.href); });
+  credit.appendChild(link);
+  sourcesSection.appendChild(credit);
   form.appendChild(sourcesSection);
 
   // --- Separator ---

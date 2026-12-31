@@ -13,7 +13,7 @@
     "zotero": {
       "id": "instantcite@sorin.hostiuc",
       "update_url": "https://github.com/sorinhostiuc/zotero-instant-cite/releases/latest/download/update.json",
-      "strict_min_version": "6.999",
+      "strict_min_version": "8.999",
       "strict_max_version": "11.*"
     }
   }

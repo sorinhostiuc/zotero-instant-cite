@@ -10,7 +10,7 @@ vi.mock("../src/modules/search-orchestrator", () => ({
     papers: state.papers, totalCount: state.papers.length, sourceCounts: {}, searchTimeMs: 1, errors: [],
   })),
 }));
-vi.mock("../src/modules/api/zotero-local", () => ({ searchZoteroLocal: vi.fn() }));
+vi.mock("../src/modules/api/zotero-local", async (original) => ({ ...(await original<any>()), searchZoteroLocal: vi.fn() }));
 vi.mock("../src/modules/zotero-bridge", () => ({
   addToZotero: vi.fn(async (paper: any) => { state.added.push(paper); return { id: paper._newId ?? 500 }; }),
   downloadAndOpenPDF: vi.fn(),
@@ -39,6 +39,7 @@ vi.mock("../src/modules/preferences", async (original) => ({
 
 import { orchestrateSearch } from "../src/modules/search-orchestrator";
 import { searchZoteroLocal } from "../src/modules/api/zotero-local";
+import { addToZotero } from "../src/modules/zotero-bridge";
 import { openSearchDialog, prepareSearchDialogForPendingCitation } from "../src/modules/search-dialog";
 import * as searchDialog from "../src/modules/search-dialog";
 import { patchCitationDialog, unpatchCitationDialog } from "../src/modules/integration-patch";
@@ -102,9 +103,9 @@ function type(input: Element | null, value: string, event = "input") {
   (input as HTMLInputElement).value = value;
   input!.dispatchEvent(new (input!.ownerDocument.defaultView as any).Event(event, { bubbles: true }));
 }
-async function search(doc: Document, papers: any[]) {
+async function search(doc: Document, papers: any[], text = "query") {
   state.papers = papers.map(p => ({ authors: [], year: 2020, isOpenAccess: false, sources: ["CrossRef"], ...p }));
-  (doc.getElementById("search-input") as HTMLInputElement).value = "query";
+  (doc.getElementById("search-input") as HTMLInputElement).value = text;
   (doc.getElementById("search-btn") as any).click();
   await tick();
   return [...doc.querySelectorAll("#results-container .result-card")] as HTMLElement[];
@@ -304,10 +305,10 @@ describe("An automatic choice the user did not want", () => {
   });
 
   /** One change as the browser reports it: over the whole text, or in a part of it */
-  function enter(doc: Document, id: string, value: string, how: "all" | "part") {
+  function enter(doc: Document, id: string, value: string, how: "all" | "part", inputType = "") {
     const input = doc.getElementById(id) as HTMLInputElement, E = (doc.defaultView as any).InputEvent;
     input.setSelectionRange(how === "all" ? 0 : input.value.length, input.value.length);
-    input.dispatchEvent(new E("beforeinput", { bubbles: true }));
+    input.dispatchEvent(new E("beforeinput", { bubbles: true, inputType }));
     input.value = value;
     input.dispatchEvent(new E("input", { bubbles: true }));
   }
@@ -329,6 +330,16 @@ describe("An automatic choice the user did not want", () => {
     enter(doc, field, "", "part");
     enter(doc, field, "10.5555/1330", "all"); await run([at("1330", "third")]);
     expect(chosen(doc)).toEqual(["longer", "chapter", "neighbour", "third"]);
+  });
+
+  it("goes when the paste is undone, though its text is still selected", async () => {
+    const { doc } = await open([]);
+    const run = async (n: string) => { vi.mocked(orchestrateSearch).mockResolvedValueOnce(answer([{ id: n, title: n, doi: "10.5555/" + n }])); press(doc); await tick(); };
+    enter(doc, "search-input", "10.5555/n1", "all"); await run("n1");
+    enter(doc, "search-input", "10.5555/n2", "all", "insertFromPaste"); await run("n2");
+    expect(chosen(doc)).toEqual(["n1", "n2"]);
+    enter(doc, "search-input", "10.5555/n1", "all", "historyUndo"); await run("n1");
+    expect(chosen(doc)).toEqual(["n1"]);
   });
 
   it("is not made when the identifier changed while its search ran", async () => {
@@ -825,7 +836,7 @@ describe("INT-02: a citation always ends", () => {
     openSearchDialog();
     expect(windows).toHaveLength(1);
     expect(win.focus).toHaveBeenCalled();
-    expect(doc.getElementById("add-cite-btn")!.textContent).toBe("Update Citation");
+    expect(doc.getElementById("add-cite-btn")!.textContent).toBe("Update (Shift+Enter)");
     (doc.getElementById("cancel-btn") as any).click();
     expect(await settled(shown)).toBe(true);
     expect(io.cancel).toHaveBeenCalledTimes(1);
@@ -887,7 +898,7 @@ describe("INT-02: a citation always ends", () => {
     await cite(doc);
     expect(doc.getElementById("add-cite-btn")!.textContent).toBe("No papers selected!");
     await tick(2100);
-    expect(doc.getElementById("add-cite-btn")!.textContent).toBe("Update Citation");
+    expect(doc.getElementById("add-cite-btn")!.textContent).toBe("Update (Shift+Enter)");
   });
 
   it("does not let a cancelled citation finish into the next one", async () => {
@@ -1132,4 +1143,583 @@ it("closes a standalone search before Word prepares a citation", async () => {
   openSearchDialog();
   expect(prepareSearchDialogForPendingCitation()).toBe(true);
   expect(windows[0].closed).toBe(true);
+});
+
+describe("The works the document cites", () => {
+  const titles = (doc: Document) => [...doc.querySelectorAll("#results-container .result-card")]
+    .map(c => (c.querySelector(".badge-doc") ? "*" : "") + c.querySelector(".result-title")!.textContent);
+  /** An `io` whose document answers when told to */
+  async function openIn(citations: any[][]) {
+    Object.assign((Zotero as any).Items, { getAsync: async (ids: number[]) => ids.map(id => library[id]), loadDataTypes: async () => {} });
+    (Zotero as any).ItemTypes = { getName: () => "journalArticle" };
+    (Zotero as any).Utilities = {};
+    const byItem: Record<string, any[]> = {};
+    citations.forEach((citationItems, zoteroIndex) => {
+      for (const i of citationItems) (byItem[i.id] ??= []).push({ citationID: "c" + zoteroIndex, properties: { zoteroIndex }, citationItems });
+    });
+    let answer = () => {};
+    const allCitedDataLoadedPromise = new Promise(r => { answer = () => r([-1, byItem]); });
+    return { ...await open([], { allCitedDataLoadedPromise }), answer: async () => { answer(); await tick(); } };
+  }
+  const status = (doc: Document) => doc.getElementById("document-status")!.textContent;
+  const filter = (doc: Document) => doc.getElementById("document-filter") as HTMLInputElement;
+
+  it("come first as soon as the document is read, also in a finished search", async () => {
+    const { doc, answer } = await openIn([[embedded("K")], [{ id: 2 }]]);
+    expect(status(doc)).toMatch(/reading/);
+    await search(doc, [{ id: "crossref:q", title: "Query online" }, { id: "zotero-local:2", title: "Second", sources: ["Zotero"], _zoteroItemId: 2 }]);
+    expect(titles(doc)).toEqual(["Second", "Query online"]);
+    await answer();
+    expect(titles(doc)).toEqual(["*Second", "Query online"]);
+    expect(status(doc)).toBe("2");
+  });
+
+  it("says how often each one is cited, and Alt+D shows only them", async () => {
+    const { doc, answer } = await openIn([[{ id: 2 }], [{ id: 2 }]]);
+    const chip = doc.getElementById("document-chip")!;
+    expect(chip.hidden).toBe(false);
+    await search(doc, [{ id: "crossref:q", title: "Query online" }, { id: "zotero-local:2", title: "Second", sources: ["Zotero"], _zoteroItemId: 2 }]);
+    await answer();
+    expect(doc.querySelector("#results-container .badge-doc")!.textContent).toBe("Cited in this document \u00b7 2\u00d7");
+    const altD = () => field(doc).dispatchEvent(new (doc.defaultView as any).KeyboardEvent("keydown", { key: "d", code: "KeyD", altKey: true, bubbles: true, cancelable: true }));
+    altD();
+    expect(filter(doc).checked).toBe(true);
+    expect(titles(doc)).toEqual(["*Second"]);
+    expect(doc.getElementById("announce")!.textContent).toBe("Only references cited in this document");
+    altD();
+    expect(titles(doc)).toHaveLength(2);
+  });
+
+  it("can be listed without a search and cited again as the document holds them", async () => {
+    const { doc, io, answer } = await openIn([[{ ...embedded("K"), locator: "7" }], [{ id: 2 }]]);
+    expect(filter(doc).disabled).toBe(true);
+    await answer();
+    filter(doc).click();
+    expect(titles(doc)).toEqual(["*Second", "*External K"]);
+    choose(doc.querySelectorAll("#results-container .result-card")[1]);
+    await cite(doc);
+    expect(state.added).toEqual([]);
+    expect(io.citation.citationItems).toEqual([embedded("K")]);
+  });
+
+  it("are not ticked in place of the one work a search found", async () => {
+    const { doc, answer } = await openIn([[embedded("K")]]);
+    await answer();
+    await search(doc, [{ id: "zotero-local:2", title: "External second", sources: ["Zotero"], _zoteroItemId: 2 }], "external");
+    expect(titles(doc)).toHaveLength(2);
+    expect(rows(doc)).toHaveLength(0);
+  });
+
+  it("are not imported when the document holds too little to cite them again", async () => {
+    const { uris: _, ...bare } = embedded("K") as any;
+    const { doc, io, answer } = await openIn([[bare]]);
+    await answer();
+    filter(doc).click();
+    choose(doc.querySelector("#results-container .result-card"));
+    (doc.getElementById("add-cite-btn") as any).click();
+    await tick();
+    expect(state.added).toEqual([]);
+    expect(io.citation.citationItems).toEqual([]);
+  });
+
+  it("are said to be out of reach when the editor does not give them", async () => {
+    const { doc } = await open([]);
+    expect(status(doc)).toBe("citations not available");
+    expect(filter(doc).disabled).toBe(true);
+  });
+});
+
+const press = (target: any, k: string, init: Record<string, unknown> = {}) => {
+  const event = new (target.ownerDocument.defaultView as any).KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true, ...init });
+  target.dispatchEvent(event);
+  return event;
+};
+const shiftEnter = (target: any, init: Record<string, unknown> = {}) => press(target, "Enter", { shiftKey: true, ...init });
+const field = (doc: Document, id = "search-input") => doc.getElementById(id) as HTMLInputElement;
+const citeText = (doc: Document) => doc.getElementById("add-cite-btn")!.textContent;
+const TWO = [{ id: "zotero-local:2", title: "Second", _zoteroItemId: 2 }, { id: "zotero-local:3", title: "Third", _zoteroItemId: 3 }];
+const A_THIRD = { id: "crossref:x", title: "Unwanted" };
+const sent = (io: any) => io.citation.citationItems.map((i: any) => i.id);
+
+describe("Shift+Enter inserts", () => {
+  it("inserts from the search field, with what earlier searches selected, and starts no search", async () => {
+    const { doc, io, win, shown } = await open([]);
+    box((await search(doc, [TWO[0], A_THIRD]))[0]).click();
+    box((await search(doc, [TWO[1], A_THIRD]))[0]).click();
+    type(rows(doc)[0].querySelector(".locator-input"), "7");
+    type(rows(doc)[0].querySelector(".prefix-input"), "see ");
+    type(rows(doc)[1].querySelector(".suffix-input"), ", table 1");
+    vi.mocked(orchestrateSearch).mockClear();
+    field(doc).focus();
+    expect(shiftEnter(field(doc)).defaultPrevented).toBe(true);
+    await shown;
+    expect(io.citation.citationItems).toEqual([{ id: 2, locator: "7", label: "page", prefix: "see " }, { id: 3, suffix: ", table 1" }]);
+    expect(orchestrateSearch).not.toHaveBeenCalled();
+    expect(win.closed).toBe(true);
+  });
+
+  it.each(["cancel-btn", "close-btn", "search-btn", "add-library-btn"])("presses no button when %s has the focus", async (id) => {
+    const { doc, io } = await open([{ id: 1 }]);
+    const btn = doc.getElementById(id)!;
+    btn.focus();
+    expect(shiftEnter(btn).defaultPrevented).toBe(true);
+    await tick();
+    expect(sent(io)).toEqual([1]);
+    expect(io.cancel).not.toHaveBeenCalled();
+    expect(state.added).toEqual([]);
+  });
+
+  it.each(["adv-title", "adv-year", "year-from"])("inserts from %s without a search", async (id) => {
+    const { doc, io } = await open([{ id: 1 }]);
+    vi.mocked(orchestrateSearch).mockClear();
+    shiftEnter(field(doc, id));
+    await tick();
+    expect(sent(io)).toEqual([1]);
+    expect(orchestrateSearch).not.toHaveBeenCalled();
+  });
+
+  it("inserts from a result, from a page field and from a source tab", async () => {
+    for (const from of [".result-checkbox", ".locator-input", ".tab"]) {
+      const { doc, io } = await open([{ id: 1 }]);
+      choose((await search(doc, [TWO[0]]))[0]);
+      shiftEnter(doc.querySelector(from)!);
+      await tick();
+      expect(sent(io)).toEqual([1, 2]);
+    }
+  });
+
+  it("does nothing with nothing selected: no citation, no search, the window and the focus stay", async () => {
+    const { doc, io, win } = await open([]);
+    vi.mocked(orchestrateSearch).mockClear();
+    field(doc).focus();
+    shiftEnter(field(doc));
+    await tick();
+    expect([io.accept.mock.calls.length, io.cancel.mock.calls.length, win.closed]).toEqual([0, 0, false]);
+    expect(doc.activeElement).toBe(field(doc));
+    expect(citeText(doc)).toBe("No papers selected!");
+    expect(orchestrateSearch).not.toHaveBeenCalled();
+  });
+
+  it("outside a citation adds and closes, and with nothing selected keeps the window open", async () => {
+    openSearchDialog();
+    const win = windows[0];
+    win.dispatchEvent(new win.Event("load"));
+    const doc = win.document as Document;
+    shiftEnter(field(doc));
+    await tick();
+    expect(win.closed).toBe(false);
+    expect(citeText(doc)).toBe("No papers selected!");
+    choose((await search(doc, [{ id: "crossref:1", title: "New" }]))[0]);
+    shiftEnter(field(doc));
+    shiftEnter(field(doc));
+    await tick();
+    expect(state.added).toHaveLength(1);
+    expect(win.close).toHaveBeenCalledTimes(1);
+  });
+
+  it("inserts once however often it is pressed while the citation is prepared", async () => {
+    const { doc, io } = await open([]);
+    choose((await search(doc, [{ id: "crossref:1", title: "New" }]))[0]);
+    let finish!: (item: any) => void;
+    vi.mocked(addToZotero).mockImplementationOnce(() => new Promise(r => { finish = r; }) as any);
+    vi.mocked(addToZotero).mockClear();
+    for (let i = 0; i < 10; i++) shiftEnter(field(doc));
+    key(field(doc), "Enter", true);
+    (doc.getElementById("add-cite-btn") as any).click();
+    finish({ id: 500 });
+    await tick();
+    expect(addToZotero).toHaveBeenCalledTimes(1);
+    expect(io.accept).toHaveBeenCalledTimes(1);
+    expect(sent(io)).toEqual([500]);
+  });
+
+  it("ignores a held key, an input method and other modifiers", async () => {
+    const { doc, io, win } = await open([{ id: 1 }]);
+    vi.mocked(orchestrateSearch).mockClear();
+    const q = field(doc);
+    shiftEnter(q, { repeat: true });
+    shiftEnter(q, { isComposing: true });
+    shiftEnter(q, { keyCode: 229 });
+    shiftEnter(q, { altKey: true });
+    shiftEnter(q, { metaKey: true });
+    await tick();
+    expect(io.accept).not.toHaveBeenCalled();
+    expect(win.closed).toBe(false);
+  });
+
+  it.each([["edit-overlay", ""], ["", "instantcite-autoupdate-overlay"]])("does not insert under an open panel %s%s", async (className, id) => {
+    const { doc, io, win } = await open([{ id: 1 }]);
+    const panel = doc.createElement("div");
+    panel.className = className;
+    panel.id = id;
+    const text = doc.createElement("textarea");
+    panel.appendChild(text);
+    doc.body.appendChild(panel);
+    vi.mocked(orchestrateSearch).mockClear();
+    // A new line in the panel's own text
+    expect(shiftEnter(text).defaultPrevented).toBe(false);
+    // Focus left behind the panel: neither an insert nor a search
+    field(doc).value = "x";
+    expect(shiftEnter(field(doc)).defaultPrevented).toBe(true);
+    await tick();
+    expect([io.accept.mock.calls.length, win.closed]).toEqual([0, false]);
+    expect(orchestrateSearch).not.toHaveBeenCalled();
+  });
+
+  it("keeps the selection after a failure and a retry doubles nothing", async () => {
+    const { doc, io, win } = await open([{ id: 1 }]);
+    choose((await search(doc, [{ id: "crossref:1", title: "New" }]))[0]);
+    vi.mocked(addToZotero).mockRejectedValueOnce(new Error("offline"));
+    shiftEnter(field(doc));
+    await tick();
+    expect(win.closed).toBe(false);
+    expect(citeText(doc)).toContain("not added. Retry");
+    expect(rows(doc)).toHaveLength(2);
+    shiftEnter(field(doc));
+    await tick();
+    expect(sent(io)).toEqual([1, 500]);
+    expect(win.closed).toBe(true);
+  });
+
+  it("keeps the citation and the selection when Zotero does not take it", async () => {
+    const { doc, io, win } = await open([{ id: 1 }]);
+    choose((await search(doc, [TWO[0]]))[0]);
+    io.accept.mockImplementationOnce(() => { throw new Error("refused"); });
+    shiftEnter(field(doc));
+    await tick();
+    expect(win.closed).toBe(false);
+    expect(citeText(doc)).toBe("Retry");
+    expect(io.citation.citationItems).toEqual([{ id: 1 }]);
+    expect(rows(doc)).toHaveLength(2);
+    shiftEnter(field(doc));
+    await tick();
+    expect(sent(io)).toEqual([1, 2]);
+    expect(win.closed).toBe(true);
+  });
+
+  it("does not send an edited citation before its own references are in the selection", async () => {
+    const io = makeIO([{ id: 1 }]);
+    void (Zotero as any).Integration.displayDialog(URL_8, "", io, "citation");
+    await tick();
+    const win = windows[windows.length - 1];
+    win.dispatchEvent(new win.Event("load"));
+    shiftEnter(field(win.document));
+    expect(io.accept).not.toHaveBeenCalled();
+    await tick();
+    expect(rows(win.document)).toHaveLength(1);
+  });
+
+  it("says which key inserts, and a plain Enter still searches", async () => {
+    const { doc, io } = await open([{ id: 1 }]);
+    expect(doc.getElementById("add-cite-btn")!.textContent).toBe("Update (Shift+Enter)");
+    vi.mocked(orchestrateSearch).mockClear();
+    field(doc).value = "query";
+    press(field(doc), "Enter");
+    await tick();
+    expect(orchestrateSearch).toHaveBeenCalledTimes(1);
+    expect(io.accept).not.toHaveBeenCalled();
+  });
+});
+
+describe("The dialog without a mouse", () => {
+  const boxes = (doc: Document) => [...doc.querySelectorAll("#existing-items-container .result-checkbox, #results-container .result-checkbox")] as HTMLInputElement[];
+  const active = (doc: Document) => doc.activeElement as HTMLElement;
+  const title = (el: Element) => (el.closest(".result-card, .citation-detail-row")!.querySelector(".result-title, .citation-detail-title") as HTMLElement).textContent;
+  const chosen = (doc: Document) => rows(doc).map(r => r.querySelector(".citation-detail-title")!.textContent);
+  const FOUND = [{ id: "crossref:a", title: "Alpha", _newId: 11 }, { id: "crossref:b", title: "Beta", _newId: 12 }, { id: "crossref:c", title: "Gamma", _newId: 13 }];
+
+  it("goes down from the search field through the references and back", async () => {
+    const { doc } = await open([{ id: 1 }]);
+    await search(doc, FOUND);
+    field(doc).focus();
+    press(field(doc), "ArrowDown");
+    expect(title(active(doc))).toBe("First");
+    press(active(doc), "ArrowDown");
+    press(active(doc), "ArrowDown");
+    expect(title(active(doc))).toBe("Beta");
+    press(active(doc), "End");
+    press(active(doc), "ArrowDown");
+    expect(title(active(doc))).toBe("Gamma");
+    press(active(doc), "Home");
+    press(active(doc), "ArrowUp");
+    expect(active(doc)).toBe(field(doc));
+  });
+
+  it("ticks with Enter, unticks with Delete, and returns to the search field with /", async () => {
+    const { doc, io } = await open([]);
+    await search(doc, FOUND);
+    boxes(doc)[1].focus();
+    press(active(doc), "Enter");
+    press(active(doc), "Enter", { repeat: true });
+    expect(chosen(doc)).toEqual(["Beta"]);
+    expect(active(doc)).toBe(boxes(doc)[1]);
+    press(active(doc), "Delete");
+    expect(doc.getElementById("selection-count")!.textContent).toBe("0 selected");
+    press(active(doc), "Delete");
+    expect(boxes(doc)[1].checked).toBe(false);
+    press(active(doc), "/");
+    expect(active(doc)).toBe(field(doc));
+    expect(io.accept).not.toHaveBeenCalled();
+  });
+
+  it("cycles with F6 among the field, the results and the selection, and jumps to the page", async () => {
+    const { doc } = await open([]);
+    await search(doc, FOUND);
+    field(doc).focus();
+    press(field(doc), "F6");
+    expect(active(doc)).toBe(boxes(doc)[0]);
+    press(active(doc), "p"); // not selected: there is no page to give
+    expect(active(doc)).toBe(boxes(doc)[0]);
+    press(active(doc), "Enter");
+    boxes(doc)[1].focus();
+    press(active(doc), "Enter");
+    press(active(doc), "F6");
+    expect(active(doc)).toBe(rows(doc)[0].querySelector(".citation-detail-remove"));
+    press(active(doc), "F6");
+    expect(active(doc)).toBe(field(doc));
+    press(field(doc), "F6", { shiftKey: true });
+    expect(active(doc)).toBe(rows(doc)[0].querySelector(".citation-detail-remove"));
+    boxes(doc)[0].focus();
+    press(active(doc), "p");
+    expect(active(doc)).toBe(rows(doc)[0].querySelector(".locator-input"));
+    field(doc).focus();
+    press(field(doc), "F2");
+    expect(active(doc)).toBe(rows(doc)[1].querySelector(".locator-input"));
+    // Plain keys and arrows are text there
+    for (const k of ["p", "/", "Delete", "ArrowUp"]) expect([k, press(active(doc), k).defaultPrevented]).toEqual([k, false]);
+  });
+
+  it("removes a selected reference with Delete and goes on from its neighbour", async () => {
+    const { doc } = await open([]);
+    await search(doc, FOUND);
+    for (const b of boxes(doc)) b.click();
+    rows(doc)[1].querySelector<HTMLElement>(".citation-detail-remove")!.focus();
+    press(active(doc), "Delete");
+    press(active(doc), "Delete", { repeat: true });
+    expect(chosen(doc)).toEqual(["Alpha", "Gamma"]);
+    expect(title(active(doc))).toBe("Gamma");
+  });
+
+  it("moves the new references with Alt and the arrows, never those already cited", async () => {
+    const { doc, io } = await open([{ id: 1 }, { id: 2 }]);
+    await search(doc, FOUND);
+    for (const b of boxes(doc).slice(2)) b.click();
+    const up = (i: number) => { rows(doc)[i].querySelector<HTMLElement>(".citation-detail-remove")!.focus(); press(active(doc), "ArrowUp", { altKey: true }); };
+    up(1); // an existing one
+    up(2); // the first new one has nowhere to go
+    expect(chosen(doc)).toEqual(["First", "Second", "Alpha", "Beta", "Gamma"]);
+    up(4);
+    expect(chosen(doc)).toEqual(["First", "Second", "Alpha", "Gamma", "Beta"]);
+    expect(title(active(doc))).toBe("Gamma");
+    expect(commandWindow().isPristine).toBe(false);
+    shiftEnter(active(doc));
+    await tick();
+    expect(sent(io)).toEqual([1, 2, 11, 13, 12]);
+  });
+
+  const twoNew = async (doc: Document) => {
+    await search(doc, FOUND);
+    for (const b of boxes(doc).slice(-3, -1)) b.click();
+    rows(doc)[rows(doc).length - 1].querySelector<HTMLElement>(".citation-detail-remove")!.focus();
+    press(active(doc), "ArrowUp", { altKey: true });
+  };
+
+  it.each([
+    ["a new citation of a sorting style", [], {}, true, true, [12, 11]],
+    ["a style that does not sort", [], {}, false, undefined, [12, 11]],
+    ["an unsorted citation being edited", [{ id: 1 }], { unsorted: true }, true, true, [1, 12, 11]],
+    ["a sorted citation being edited, which is left alone", [{ id: 1 }], {}, true, undefined, [1, 11, 12]],
+  ] as const)("tells Zotero the order was chosen: %s", async (_name, items, properties, sortable, unsorted, order) => {
+    const { doc, io } = await open(clone(items), { sortable, citation: { citationItems: clone(items), properties: { ...properties } } });
+    await twoNew(doc);
+    shiftEnter(active(doc));
+    await tick();
+    expect(sent(io)).toEqual(order);
+    expect(io.citation.properties.unsorted).toBe(unsorted);
+  });
+
+  it("leaves the citation's properties alone when nothing was moved, or Zotero refused", async () => {
+    const { doc, io } = await open([], { citation: { citationItems: [], properties: {} } });
+    await search(doc, FOUND);
+    boxes(doc)[0].click();
+    io.accept.mockImplementationOnce(() => { throw new Error("refused"); });
+    shiftEnter(field(doc));
+    await tick();
+    boxes(doc)[1].click();
+    rows(doc)[1].querySelector<HTMLElement>(".citation-detail-remove")!.focus();
+    press(active(doc), "ArrowUp", { altKey: true });
+    io.accept.mockImplementationOnce(() => { throw new Error("refused"); });
+    shiftEnter(active(doc));
+    await tick();
+    expect(io.citation.properties).toEqual({});
+  });
+
+  it("asks for a second Escape before discarding two chosen references", async () => {
+    const { doc, win } = await open([{ id: 1 }]);
+    await search(doc, FOUND);
+    for (const b of boxes(doc).slice(1, 3)) b.click();
+    press(field(doc), "Escape");
+    expect(win.closed).toBe(false);
+    expect(doc.getElementById("selection-count")!.textContent).toBe("Press Esc again to discard 2 references");
+    press(field(doc), "Escape", { repeat: true });
+    expect(win.closed).toBe(false);
+    press(field(doc), "Escape");
+    expect(win.closed).toBe(true);
+  });
+
+  it("closes at the first Escape with one choice besides the citation", async () => {
+    const { doc, win } = await open([{ id: 1 }, { id: 2 }]);
+    await search(doc, FOUND);
+    boxes(doc)[2].click();
+    press(field(doc), "Escape");
+    expect(win.closed).toBe(true);
+  });
+
+  it("brings back with Ctrl+Z what was removed, in its place and with its page", async () => {
+    const { doc } = await open([]);
+    await search(doc, FOUND);
+    for (const b of boxes(doc)) b.click();
+    type(rows(doc)[0].querySelector(".locator-input"), "9");
+    rows(doc)[0].querySelector<HTMLElement>(".citation-detail-remove")!.focus();
+    press(active(doc), "Delete");
+    press(active(doc), "z", { ctrlKey: true });
+    expect(chosen(doc)).toEqual(["Alpha", "Beta", "Gamma"]);
+    expect((rows(doc)[0].querySelector(".locator-input") as HTMLInputElement).value).toBe("9");
+    expect(boxes(doc)[0].checked).toBe(true);
+    expect(title(active(doc))).toBe("Alpha");
+    // In a text field the key is the field's own
+    field(doc).focus();
+    expect(press(field(doc), "z", { ctrlKey: true }).defaultPrevented).toBe(false);
+  });
+
+  it("takes F1 and Alt+D, and goes to the page with Alt+P", async () => {
+    const { doc } = await open([{ id: 1 }]);
+    field(doc).focus();
+    expect(press(field(doc), "d", { altKey: true, code: "KeyD" }).defaultPrevented).toBe(true);
+    expect(press(field(doc), "F1").defaultPrevented).toBe(true);
+    press(doc.getElementById("shortcut-help")!, "Escape");
+    press(field(doc), "π", { altKey: true, code: "KeyP" });
+    expect(active(doc)).toBe(rows(doc)[0].querySelector(".locator-input"));
+  });
+
+  it("keeps the row under the keyboard where it is when the list is drawn again", async () => {
+    const { doc, win } = await open([]);
+    // jsdom has no layout: a card is as low as its place in the list
+    Object.defineProperty(win.HTMLElement.prototype, "offsetTop", { get() { return [...(this.parentElement?.children ?? [])].indexOf(this) * 100; } });
+    await search(doc, FOUND);
+    const list = doc.getElementById("results-container")!;
+    list.scrollTop = 50;
+    boxes(doc)[1].focus();
+    doc.getElementById("sort-dir-btn")!.click();
+    doc.getElementById("sort-dir-btn")!.click();
+    expect(list.scrollTop).toBe(50);
+    expect(title(active(doc))).toBe("Beta");
+  });
+});
+
+describe("The Edit panel on an XHTML page", () => {
+  it("takes Shift+Enter in its abstract as a new line, neither saving nor inserting", async () => {
+    const saveTx = vi.fn(async () => {});
+    library[9] = { ...libraryItem(9, "Nine"), saveTx, setField: vi.fn(), setCreators: vi.fn() };
+    const { doc, io } = await open([{ id: 9 }]);
+    [...doc.querySelectorAll<HTMLElement>(".existing-item-card button")].find(b => b.textContent === "Edit")!.click();
+    const text = doc.querySelector(".edit-overlay textarea")!;
+    expect(shiftEnter(text).defaultPrevented).toBe(false);
+    press(text, "Enter");
+    await tick();
+    expect(doc.querySelector(".edit-overlay")).not.toBeNull();
+    expect(saveTx).not.toHaveBeenCalled();
+    expect(io.accept).not.toHaveBeenCalled();
+    delete library[9];
+  });
+});
+
+describe("What the dialog shows and says", () => {
+  const FOUND = [{ id: "crossref:a", title: "Alpha", _newId: 11 }, { id: "crossref:b", title: "Beta", _newId: 12 }];
+  const keydown = (target: Element, key: string) => {
+    const e = new (target.ownerDocument.defaultView as any).KeyboardEvent("keydown", { key, bubbles: true, cancelable: true });
+    target.dispatchEvent(e);
+    return e;
+  };
+  const chosen = (doc: Document) => rows(doc).map(r => r.querySelector(".citation-detail-title")!.textContent);
+  const status = (doc: Document) => doc.getElementById("results-count")!.textContent;
+
+  it("names the key on the button that inserts, and hides the chip without a document context", async () => {
+    const { doc } = await open([]);
+    expect(doc.getElementById("add-cite-btn")!.textContent).toBe("Insert (Shift+Enter)");
+  });
+
+  it("counts the year buttons from the current year", async () => {
+    const { doc } = await open([]);
+    const year = new Date().getFullYear();
+    const buttons = [...doc.querySelectorAll<HTMLElement>(".year-btn")];
+    expect(buttons.map(b => Number(b.dataset.year))).toEqual([0, 1, 2, 5, 10, 15].map(n => year - n));
+    expect(buttons[0].textContent).toBe("Since " + year);
+    buttons[1].click();
+    expect(buttons.map(b => b.getAttribute("aria-pressed"))).toEqual(["false", "true", "false", "false", "false", "false"]);
+  });
+
+  it("lists the keys on F1 without leaving the citation; Escape closes only the list", async () => {
+    const { doc, win } = await open([]);
+    field(doc).focus();
+    keydown(field(doc), "?");
+    expect(doc.getElementById("shortcut-help")).toBeNull();
+    keydown(field(doc), "F1");
+    const help = doc.getElementById("shortcut-help")!;
+    expect(help.textContent).toContain("Shift+Enter, Ctrl+Enter");
+    keydown(help, "Escape");
+    expect(doc.getElementById("shortcut-help")).toBeNull();
+    expect(win.closed).toBe(false);
+    expect(doc.activeElement).toBe(field(doc));
+  });
+
+  it("moves a selected reference with its buttons and says where it went", async () => {
+    const { doc, io } = await open([]);
+    for (const card of await search(doc, FOUND)) choose(card);
+    expect(chosen(doc)).toEqual(["Alpha", "Beta"]);
+    const up = rows(doc)[1].querySelector<HTMLElement>('.citation-detail-move[data-step="-1"]')!;
+    expect(up.getAttribute("aria-label")).toBe("Move up: Beta");
+    up.click();
+    expect(chosen(doc)).toEqual(["Beta", "Alpha"]);
+    expect(doc.getElementById("announce")!.textContent).toBe("Moved to position 1 of 2");
+    expect(doc.activeElement?.getAttribute("aria-label")).toBe("Move up: Beta");
+    expect(doc.activeElement?.getAttribute("aria-disabled")).toBe("true");
+    await cite(doc);
+    expect(io.citation.citationItems.map((i: any) => i.id)).toEqual([12, 11]);
+  });
+
+  it("leaves the text selected after ticking a result for the user", async () => {
+    const { doc } = await open([]);
+    field(doc).focus();
+    await search(doc, [FOUND[0]]);
+    expect([field(doc).selectionStart, field(doc).selectionEnd]).toEqual([0, "query".length]);
+  });
+
+  it("names the sources still out before any of them has a result", async () => {
+    const { doc } = await open([]);
+    vi.mocked(orchestrateSearch).mockImplementationOnce((async (_o: unknown, progress: any) => {
+      progress({ papers: [], totalCount: 0, sourceCounts: {}, errors: [], pending: ["PubMed", "OpenAIRE"], unconfigured: ["CourtListener"] });
+      return new Promise(() => {});
+    }) as any);
+    await search(doc, []);
+    expect(status(doc)).toBe("still searching: PubMed, OpenAIRE");
+    const badge = (source: string) => doc.querySelector(`.tab[data-source="${source}"] .badge`)!.textContent;
+    expect([badge("PubMed"), badge("OpenAIRE"), badge("CourtListener"), badge("CrossRef")]).toEqual(["\u2026", "\u2026", "\u2013", "0"]);
+  });
+
+  it("does not let the token note hide a source that failed", async () => {
+    const { doc } = await open([]);
+    vi.mocked(orchestrateSearch).mockImplementationOnce(async () => ({ papers: [], totalCount: 0, sourceCounts: {}, searchTimeMs: 1,
+      errors: [{ source: "PubMed", error: "HTTP 503" }], unconfigured: ["CourtListener"] }) as any);
+    await search(doc, []);
+    expect(status(doc)).toContain("Incomplete search (PubMed: ");
+  });
+
+  it("tells a report from an article and names each checkbox", async () => {
+    const { doc } = await open([]);
+    const [card] = await search(doc, [{ ...FOUND[0], itemType: "report", isbn: "9780306406157" }, FOUND[1]]);
+    expect([...card.querySelectorAll(".result-badge")].map(b => b.textContent)).toEqual(["Report"]);
+    expect(box(card).getAttribute("aria-label")).toBe("Select: Alpha");
+    expect(status(doc)).toBe("2 results");
+  });
 });

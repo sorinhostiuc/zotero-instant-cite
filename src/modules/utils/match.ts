@@ -1,5 +1,7 @@
 /** Decisions about whether two records are the same work, pages, year or person. */
 
+import type { PaperResult } from "../api/types";
+import type { IdentifierKind } from "../contracts";
 import { foldLetters, normalizeDoi, sameDoi, titleConflict, titlesAgree } from "./doi";
 import { isCorporateAuthor, parseAuthorName } from "./names";
 
@@ -157,8 +159,8 @@ const REPOSITORY_VENUE = /rxiv|preprint|ssrn|research square|zenodo|figshare|aut
 const REPOSITORY_DOI = /^10\.(2196\/preprints|1590\/scielopreprints|33774|1101\/\d|64898|5281|21203|2139|20944|31234|31219|31235|48550|6084|26434|22541|36227)/i;
 
 /** A copy lodged in a repository. Crossref sets no type, so venue and DOI prefix count too. */
-function isRepositoryCopy(r: { itemType?: string; journal?: string; doi?: string }): boolean {
-  return r.itemType === "preprint" || REPOSITORY_VENUE.test(r.journal ?? "") || REPOSITORY_DOI.test(normalizeDoi(r.doi));
+export function isRepositoryCopy(r: { itemType?: string; statedType?: string; journal?: string; doi?: string }): boolean {
+  return recordType(r) === "preprint" || REPOSITORY_VENUE.test(r.journal ?? "") || REPOSITORY_DOI.test(normalizeDoi(r.doi));
 }
 
 const isOwnPreprint = (own: WorkFacts) =>
@@ -233,11 +235,27 @@ export function authorsCompatible(a: Author[] | undefined, b: Author[] | undefin
   return !mine.length || !theirs.length || shareAuthor(mine, theirs);
 }
 
-/** ISBN-10 and ISBN-13 of one edition share these nine digits. */
-function isbnCores(raw: string | undefined): string[] {
-  return String(raw ?? "").replace(/-/g, "").split(/[\s,;]+/)
+/** The ISBNs of a field, each once: both lengths share nine digits; a 979 number has no short form. */
+export function isbnCores(raw: string | undefined): string[] {
+  const bare = String(raw ?? "").replace(/[-\u2010-\u2015\u2212]/g, "");
+  return [...new Set([bare.replace(/\s/g, ""), ...bare.split(/[\s,;]+/)]
     .filter(s => /^(\d{13}|\d{9}[\dXx])$/.test(s))
-    .map(s => s.length === 13 ? s.slice(3, 12) : s.slice(0, 9));
+    .map(s => s.length === 10 ? s.slice(0, 9) : s.startsWith("978") ? s.slice(3, 12) : s))];
+}
+
+/** What an ISBN can name; chapters carry the ISBN of their book. */
+const ISBN_TYPES = ["book", "thesis", "report"];
+
+/** Does the record carry exactly this identifier? Whether it is of the right work is another question. */
+export function isExactMatch(paper: PaperResult, kind: IdentifierKind, value: string): boolean {
+  const digits = (s: string | undefined) => String(s ?? "").replace(/^\D*0*/, "").trim();
+  switch (kind) {
+    case "DOI": return sameDoi(paper.doi, value);
+    case "PMID": return !!digits(value) && digits(paper.pmid) === digits(value);
+    case "PMCID": return !!digits(value) && digits(paper.pmcid) === digits(value);
+    case "ISBN": return ISBN_TYPES.includes(paper.itemType ?? "")
+      && isbnCores(value).some(n => isbnCores(paper.isbn).includes(n));
+  }
 }
 
 /** Contracted words of journal abbreviations, which are not simple prefixes. */

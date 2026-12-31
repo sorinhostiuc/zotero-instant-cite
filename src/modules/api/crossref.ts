@@ -70,6 +70,12 @@ export async function searchCrossRef(options: SearchOptions): Promise<SearchResp
   const items = data.message.items;
   const totalCount = data?.message?.["total-results"] ?? 0;
   const results: PaperResult[] = items.map(mapCrossRefItem);
+  // Found by its ISBN: without the number the record could not be told apart from another book
+  // that has it. Of a record of no stated type ("other") nobody knows whether it is the book or a chapter of it
+  if (isbn) results.forEach((paper, i) => {
+    if (!paper.itemType) return;
+    paper.isbn = (items[i].ISBN ?? []).map((n: string) => normalizeISBN(String(n).split("/").pop()!)).filter(Boolean).join(" ") || undefined;
+  });
 
   return {
     source: "CrossRef",

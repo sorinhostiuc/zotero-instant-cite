@@ -1,5 +1,11 @@
+import { createCanceller, inScope, RequestCancelled, type CancelSignal, type RequestScope } from "./api/base-client";
+import { dropCached } from "./api/cache";
+import { isShutDown } from "./lifecycle";
+import { getPaperZoteroItemId } from "./utils/document-priority";
+import { normalizeForSearch } from "./utils/text-normalizer";
+import type { IdentifierKind } from "./contracts";
 import { searchPubMed } from "./api/pubmed";
-import { searchCrossRef, lookupCrossRefDOI, lookupCrossRefPII } from "./api/crossref";
+import { searchCrossRef, lookupCrossRefDOI, lookupCrossRefDOIBatch, lookupCrossRefPII, DOI_BATCH_SIZE } from "./api/crossref";
 import { searchOpenLibrary } from "./api/open-library";
 import { searchEuropePMC } from "./api/europepmc";
 import { searchDOAJ } from "./api/doaj";
@@ -11,15 +17,17 @@ import { searchLoC } from "./api/loc";
 import { searchRoLex } from "./api/ro-lex";
 import { searchBCUB } from "./api/bcub";
 import { searchOpenAlex, lookupOpenAlexWork } from "./api/openalex";
+import { lookupOpenAIREDoi, searchOpenAIRE } from "./api/openaire";
+import { lookupDataCiteDoi } from "./api/datacite";
 import { translateWebPage } from "./api/web-page";
 import { serviceOfPage } from "./api/translator-services";
 import { detectQueryType } from "./utils/query-detector";
 import { identifiersFromURL, type UrlIdentifiers } from "./utils/url-identifiers";
 import { deduplicateResults } from "./utils/deduplicator";
-import { rankResults, scoreRelevance, stripCompanyForms } from "./utils/relevance";
-import { sortByProvenance } from "./utils/document-priority";
+import { rankResults, stripCompanyForms } from "./utils/relevance";
+import { exactMatcher, sortByProvenance } from "./utils/document-priority";
 import { SourceAccess, type AskConsent, type Need } from "./source-consent";
-import { isNotFoundError } from "./utils/match";
+import { isExactMatch, isNotFoundError } from "./utils/match";
 import { statusOf, type IdentifierLookup } from "./utils/outcome";
 import { buildCombinedQuery, hasAdvancedFields, matchesAdvanced, sourcesForType } from "./utils/advanced-search";
 import type { PaperResult, SearchOptions, SearchResponse } from "./api/types";
@@ -27,17 +35,14 @@ import type { PaperResult, SearchOptions, SearchResponse } from "./api/types";
 const ALL_SOURCES = [
   "Zotero", "PubMed", "EuropePMC", "CrossRef", "OpenAlex", "DOAJ", "OpenLibrary",
   "LoC", "BCUB",
-  "ECHR", "EUR-Lex", "RO-Lex", "CourtListener",
+  "ECHR", "EUR-Lex", "RO-Lex", "CourtListener", "OpenAIRE", "DataCite",
 ];
 
 export const EXTERNAL_SOURCES = [
   "PubMed", "EuropePMC", "CrossRef", "OpenAlex", "DOAJ", "OpenLibrary",
   "LoC", "BCUB",
-  "ECHR", "EUR-Lex", "RO-Lex", "CourtListener",
+  "ECHR", "EUR-Lex", "RO-Lex", "CourtListener", "OpenAIRE", "DataCite",
 ];
-
-/** Similarity threshold — if best local result scores above this, skip external search */
-const LOCAL_SUFFICIENT_SCORE = 35;
 
 export interface OrchestratedResult {
   papers: PaperResult[];
@@ -45,7 +50,7 @@ export interface OrchestratedResult {
   sourceCounts: Record<string, number>;
   searchTimeMs: number;
   errors: Array<{ source: string; error: string }>;
-  /** True if local results were sufficient and external search was skipped */
+  /** True if everything listed is from the library; it says nothing about how well it matches */
   localSufficient?: boolean;
   /** True if a DOI lookup found nothing and we fell back to text search across all sources */
   doiFallback?: boolean;
@@ -61,6 +66,8 @@ export interface OrchestratedResult {
   consented?: string[];
   /** Set for DOI, PMID, ISBN and OpenAlex ID queries */
   lookup?: IdentifierLookup;
+  /** Sources left out because they need an account that is not set up: not asked, not failed */
+  unconfigured?: string[];
 }
 
 /** Results merged so far, delivered after every source that answers. */
@@ -71,18 +78,52 @@ export interface SearchProgress extends OrchestratedResult {
   notice?: string;
 }
 
+export type OrchestratorOptions = SearchOptions;
+
 type SourceSearch = { promise: Promise<SearchResponse | null>; source: string };
 type External = { source: string; run: () => Promise<SearchResponse> };
 
 export async function orchestrateSearch(
-  requested: SearchOptions,
+  requested: OrchestratorOptions,
   onProgress?: (progress: SearchProgress) => void,
   askConsent?: AskConsent,
   /** True once nobody is waiting for this search any more */
   cancelled: () => boolean = () => false,
 ): Promise<OrchestratedResult> {
+  const control = createCanceller();
+  requested.signal?.addEventListener("abort", control.abort);
+  if (requested.signal?.aborted) control.abort();
+  // The dialog only says through `cancelled` that nobody waits any more
+  const watch = setInterval(() => {
+    let gone = true;
+    try { gone = isShutDown() || cancelled(); } catch { /* its window is gone */ }
+    if (gone) control.abort();
+  }, 200);
+  try {
+    return await search(requested, control.signal, onProgress, askConsent, cancelled);
+  } finally {
+    clearInterval(watch);
+    requested.signal?.removeEventListener("abort", control.abort);
+  }
+}
+
+async function search(
+  requested: OrchestratorOptions,
+  signal: CancelSignal,
+  onProgress: ((progress: SearchProgress) => void) | undefined,
+  askConsent: AskConsent | undefined,
+  cancelled: () => boolean,
+): Promise<OrchestratedResult> {
   const start = Date.now();
-  const options = resolveAdvancedOptions(requested);
+  const resolved: OrchestratorOptions = resolveAdvancedOptions(requested);
+  const options: OrchestratorOptions = {
+    ...resolved,
+    prioritizedItemIds: resolved.documentContext?.itemIds as Set<number> | undefined ?? resolved.prioritizedItemIds,
+    // For a client that asks a second time, after the scope of `inScope` is over
+    signal,
+  };
+  const unconfigured: string[] = [];
+  const stable = stableIds();
   const detection = detectQueryType(options.query);
   const errors: Array<{ source: string; error: string }> = [];
   const sourceCounts: Record<string, number> = {};
@@ -115,7 +156,7 @@ export async function orchestrateSearch(
     off = candidates.filter(c => !enabled.has(c.source)).map(c => c.source);
     if (on.length > 0 || candidates.length === 0) return on;
     if (enabled.has("Zotero")) {
-      const local = await safeSearch(() => searchZoteroLocal({ ...options, query: localQuery }), "Zotero", []);
+      const local = await safeSearch(() => searchZoteroLocal({ ...options, query: localQuery }), "Zotero", [], { signal });
       if (local && local.results.length > 0) return [];
     }
     const stop = () => { if (cancelled()) throw new Error("Search abandoned"); };
@@ -152,6 +193,7 @@ export async function orchestrateSearch(
   const waiting = new Set<string>();
   let shown: SearchProgress | undefined;
   const report = (progress: SearchProgress) => {
+    if (signal.aborted) return;
     shown = progress;
     const notice = waiting.size
       ? `${[...waiting].join(", ")} ${waiting.size > 1 ? "are" : "is"} rate limited, trying once more in 3 s`
@@ -162,12 +204,16 @@ export async function orchestrateSearch(
       if (typeof Zotero !== "undefined") Zotero.log("[InstantCite] Progress callback failed: " + err);
     }
   };
-  const onWait: OnWait = (source, on) => {
-    if (on) waiting.add(source); else waiting.delete(source);
-    report(shown ?? {
-      ...buildOutcome(allResults.slice(), { ...sourceCounts }, errors, start, effectiveQuery, options, false),
-      pending: [source],
-    });
+  const run: Run = {
+    signal,
+    unconfigured,
+    onWait(source, on) {
+      if (on) waiting.add(source); else waiting.delete(source);
+      report(shown ?? {
+        ...stable(buildOutcome(allResults.slice(), { ...sourceCounts }, errors, start, effectiveQuery, options, false)),
+        pending: [source],
+      });
+    },
   };
 
   // Waits for every source but reports each one as it answers, so one slow
@@ -179,6 +225,8 @@ export async function orchestrateSearch(
     await Promise.all(searches.map((s, i) => s.promise.then((r) => {
       settled[i] = r;
       if (!onProgress) return;
+      // The library comes first on screen, so no row is pushed down by it later
+      if (searches.some((x, j) => x.source === "Zotero" && settled[j] === undefined)) return;
       const snapshot = allResults.slice();
       const counts = { ...sourceCounts };
       settled.forEach((done, j) => {
@@ -186,8 +234,10 @@ export async function orchestrateSearch(
         snapshot.push(...done.results);
         counts[searches[j].source] = done.results.length;
       });
-      const partial = buildOutcome(snapshot, counts, errors, start, effectiveQuery, options, doiFallback);
       const pending = searches.filter((_, j) => settled[j] === undefined).map(x => x.source);
+      // Nothing to add yet
+      if (snapshot.length === 0 && pending.length === 0) return;
+      const partial = stable(buildOutcome(snapshot, counts, errors, start, effectiveQuery, options, doiFallback));
       report({ ...partial, consented: access.consented(), pending });
     })));
     return settled as Array<SearchResponse | null>;
@@ -201,7 +251,7 @@ export async function orchestrateSearch(
     const externals = await permitted("Looking up this PMID", "look up the PMID", [
       { source: "PubMed", run: () => searchPubMed(pmidOptions) },
     ], detection.value);
-    const idSources = buildIdentifierSources(options, externals, pmidOptions, errors, onWait);
+    const idSources = buildIdentifierSources(options, externals, pmidOptions, errors, run);
     const idResults = await awaitSources(idSources);
     collectResults(idResults, idSources, allResults, sourceCounts);
     recordLookup("PMID", idSources);
@@ -215,7 +265,7 @@ export async function orchestrateSearch(
     ], detection.value);
     // A catalogue switched off is not worth a mention when others answered
     off = [];
-    const isbnSources = buildIdentifierSources(options, externals, isbnOptions, errors, onWait);
+    const isbnSources = buildIdentifierSources(options, externals, isbnOptions, errors, run);
     const isbnResults = await awaitSources(isbnSources);
     collectResults(isbnResults, isbnSources, allResults, sourceCounts);
     recordLookup("ISBN", isbnSources);
@@ -224,7 +274,7 @@ export async function orchestrateSearch(
     const externals = await permitted("Looking up this OpenAlex ID", "look up the work", [
       { source: "OpenAlex", run: () => lookupOpenAlexWork(detection.value) },
     ], detection.value);
-    const idSources = buildIdentifierSources(options, externals, idOptions, errors, onWait);
+    const idSources = buildIdentifierSources(options, externals, idOptions, errors, run);
     const idResults = await awaitSources(idSources);
     collectResults(idResults, idSources, allResults, sourceCounts);
     recordLookup("OpenAlex ID", idSources);
@@ -256,7 +306,7 @@ export async function orchestrateSearch(
     let idSources: SourceSearch[] = [];
     if (candidates.length > 0) {
       const externals = await permitted("Reading this link", "look up the identifier it carries", candidates, idQuery);
-      idSources = buildIdentifierSources(options, externals, { ...options, query: idQuery }, errors, onWait);
+      idSources = buildIdentifierSources(options, externals, { ...options, query: idQuery }, errors, run);
     }
     if (idSources.length > 0) {
       const idResults = await awaitSources(idSources);
@@ -268,7 +318,7 @@ export async function orchestrateSearch(
     if (allResults.length === 0 && new Set(options.sources ?? ALL_SOURCES).has("Zotero")) {
       // A link already saved in the library needs no download.
       const urlOptions = { ...options, query: detection.value };
-      const local = await safeSearch(() => searchZoteroLocal(urlOptions), "Zotero", errors);
+      const local = await safeSearch(() => searchZoteroLocal(urlOptions), "Zotero", errors, { signal });
       collectResults([local], [{ source: "Zotero" }], allResults, sourceCounts);
     }
     const owner = serviceOfPage(detection.value);
@@ -279,7 +329,7 @@ export async function orchestrateSearch(
         allows: source => access.allows(source),
         ask: needs => may("Reading this page", needs),
       });
-      const web = await safeSearch(read, "Web", errors, onWait);
+      const web = await safeSearch(read, "Web", errors, run);
       if (web?.notice) errors.push({ source: "Web", error: web.notice });
       collectResults([web], [{ source: "Web" }], allResults, sourceCounts);
     }
@@ -293,7 +343,7 @@ export async function orchestrateSearch(
       { source: "CrossRef", run: () => lookupCrossRefDOI(detection.value) },
       { source: "PubMed",   run: () => searchPubMed(doiOptions) },
     ], detection.value);
-    const fastSources = buildIdentifierSources(options, externals, doiOptions, errors, onWait);
+    const fastSources = buildIdentifierSources(options, externals, doiOptions, errors, run);
     const fastResults = await awaitSources(fastSources);
     recordLookup("DOI", fastSources);
     let foundAny = false;
@@ -304,6 +354,17 @@ export async function orchestrateSearch(
         sourceCounts[fastSources[i].source] = r.results.length;
         if (r.results.length > 0) foundAny = true;
       }
+    }
+
+    // Datasets and repository records have their DOI with other registries
+    if (!foundAny && !signal.aborted) {
+      const others = [
+        { source: "DataCite", run: () => lookupDataCiteDoi(detection.value) },
+        { source: "OpenAIRE", run: () => lookupOpenAIREDoi(detection.value) },
+      ].filter(c => enabled.has(c.source)).map(({ source, run: ask }) => ({ source, promise: safeSearch(ask, source, errors, run) }));
+      const otherResults = await awaitSources(others);
+      collectResults(otherResults, others, allResults, sourceCounts);
+      foundAny = otherResults.some(r => !!r && r.results.length > 0);
     }
 
     if (!foundAny) {
@@ -319,7 +380,7 @@ export async function orchestrateSearch(
       // original bug.
       enabledSources.delete("CrossRef");
       enabledSources.delete("PubMed");
-      const fallbackSearches = buildSearches(enabledSources, doiOptions, errors, false, onWait);
+      const fallbackSearches = buildSearches(enabledSources, doiOptions, errors, false, run);
       // After a refusal with nothing else on, no other search took its place
       doiFallback = declined.size === 0 || fallbackSearches.length > 0;
       const fallbackResults = await awaitSources(fallbackSearches);
@@ -333,67 +394,31 @@ export async function orchestrateSearch(
     }
     const zoteroEnabled = enabledSources.has("Zotero");
 
-    // Phase 1: Search Zotero local first
-    let localResults: PaperResult[] = [];
+    // The library and the online sources are asked together: the library
+    // answers first and is shown at once. Typing alone asks only the library,
+    // so a search the user starts is a wish for more than what is listed.
+    const searches: SourceSearch[] = [];
     if (zoteroEnabled) {
-      const localResp = await safeSearch(() => searchZoteroLocal(options), "Zotero", errors);
-      // Fielded constraints apply before the sufficiency check, or a library
-      // hit with the right words in the wrong field would skip the internet.
-      const matching = localResp?.results.filter(p => matchesAdvanced(p, options)) ?? [];
-      if (matching.length > 0) {
-        localResults = matching;
-        sourceCounts.Zotero = matching.length;
-      }
+      searches.push({ source: "Zotero", promise: safeSearch(() => searchZoteroLocal(options), "Zotero", errors, run) });
     }
-
-    // Phase 2: Decide if external search is needed
-    // Score local results against the query (without the +50 Zotero boost, to get a fair read)
-    const bestLocalScore = localResults.reduce((best, paper) => {
-      // Temporarily remove Zotero from sources to get unbiased score
-      const tempPaper = { ...paper, sources: paper.sources.filter(s => s !== "Zotero") };
-      const s = scoreRelevance(tempPaper, options.query);
-      return Math.max(best, s);
-    }, 0);
-
-    const hasExternalSources = EXTERNAL_SOURCES.some(s => enabledSources.has(s));
-    const localIsSufficient = bestLocalScore >= LOCAL_SUFFICIENT_SCORE && localResults.length >= 1;
-
-    if (typeof Zotero !== "undefined") {
-      Zotero.log("[InstantCite] Zotero-first: " + localResults.length + " local results, best score=" +
-        bestLocalScore.toFixed(1) + ", sufficient=" + localIsSufficient);
-    }
-
-    if (localIsSufficient) {
-      // Good local match found — skip external search (user's library has what they need)
-      allResults = localResults;
-
-      if (typeof Zotero !== "undefined") {
-        Zotero.log("[InstantCite] Local results sufficient, skipping external search");
-      }
-    } else {
-      // No good local match — search external sources
-      if (localResults.length > 0) {
-        allResults.push(...localResults);
-      }
-      const externalOptions = { ...options, query: stripCompanyForms(options.query) };
-      const externalSearches = buildSearches(enabledSources, externalOptions, errors, true, onWait);
-      if (externalSearches.length > 0) {
-        if (onProgress && allResults.length > 0) {
-          // Show the library hits while the internet sources are still out.
-          const partial = buildOutcome(allResults.slice(), { ...sourceCounts }, errors, start, effectiveQuery, options, false);
-          report({ ...partial, pending: externalSearches.map(x => x.source) });
-        }
-        const externalResults = await awaitSources(externalSearches);
-        collectResults(externalResults, externalSearches, allResults, sourceCounts);
-      }
-    }
+    const externalOptions = { ...options, query: stripCompanyForms(options.query) };
+    searches.push(...buildSearches(enabledSources, externalOptions, errors, true, run));
+    const results = await awaitSources(searches);
+    collectResults(results, searches, allResults, sourceCounts);
+    // The count is of the library hits that are listed: fielded constraints drop some
+    const inLibrary = zoteroEnabled ? results[0]?.results.filter(p => matchesAdvanced(p, options)).length : 0;
+    if (inLibrary) sourceCounts.Zotero = inLibrary;
+    else delete sourceCounts.Zotero;
   }
 
-  const outcome = buildOutcome(allResults, sourceCounts, errors, start, effectiveQuery, options, doiFallback);
+  const outcome = stable(buildOutcome(allResults, sourceCounts, errors, start, effectiveQuery, options, doiFallback));
   const onlineOff = detection.type === "KEYWORD" && outcome.papers.length === 0 &&
     !EXTERNAL_SOURCES.some(s => (options.sources ?? ALL_SOURCES).includes(s));
   const refused = [...declined].join(", ") || undefined;
-  return { ...outcome, lookup, refused, onlineOff, consented: access.consented() };
+  return {
+    ...outcome, lookup, refused, onlineOff, consented: access.consented(),
+    unconfigured: unconfigured.length ? unconfigured : undefined,
+  };
 }
 
 /**
@@ -429,7 +454,7 @@ function buildOutcome(
   errors: Array<{ source: string; error: string }>,
   start: number,
   effectiveQuery: string,
-  options: SearchOptions,
+  options: OrchestratorOptions,
   doiFallback: boolean,
 ): OrchestratedResult {
   const deduplicated = deduplicateResults(
@@ -440,17 +465,9 @@ function buildOutcome(
   // cited in the document → already in the library → fetched from the internet.
   const ranked = sortByProvenance(
     rankResults(deduplicated, effectiveQuery),
-    options.prioritizedItemIds,
+    options.documentContext ?? options.prioritizedItemIds,
+    exactMatcher(options.fields?.identifier || options.query),
   );
-
-  // Check if local results dominated — use unbiased score (without +50 Zotero boost)
-  const topIsLocal = ranked.length > 0 && ranked[0].sources.includes("Zotero");
-  const bestUnbiasedLocalScore = ranked
-    .filter(p => p.sources.includes("Zotero"))
-    .reduce((best, p) => {
-      const unbiased = { ...p, sources: p.sources.filter(s => s !== "Zotero") };
-      return Math.max(best, scoreRelevance(unbiased, effectiveQuery));
-    }, 0);
 
   return {
     papers: ranked,
@@ -458,8 +475,35 @@ function buildOutcome(
     sourceCounts,
     searchTimeMs: Date.now() - start,
     errors: errors.slice(),
-    localSufficient: topIsLocal && bestUnbiasedLocalScore >= LOCAL_SUFFICIENT_SCORE,
+    localSufficient: ranked.length > 0 && ranked.every(p => p.sources.includes("Zotero")),
     doiFallback,
+  };
+}
+
+/**
+ * A merged record takes the id of whichever source comes first, so one that
+ * answers late would rename a row the user has already ticked. The id first
+ * shown for a work stays for the whole search.
+ */
+function stableIds() {
+  const known = new Map<string, string>();
+  return <T extends { papers: PaperResult[] }>(outcome: T): T => {
+    const taken = new Set<string>();
+    const papers = outcome.papers.map(paper => {
+      const item = getPaperZoteroItemId(paper);
+      const keys = [
+        item ? "item:" + item : "",
+        paper.doi ? "doi:" + paper.doi.toLowerCase() : "",
+        paper.pmid ? "pmid:" + paper.pmid : "",
+        "id:" + paper.id,
+        item || paper.doi || paper.pmid ? "" : `title:${normalizeForSearch(paper.title)}|${paper.year}`,
+      ].filter(Boolean);
+      const id = keys.map(k => known.get(k)).find(k => k !== undefined && !taken.has(k)) ?? paper.id;
+      taken.add(id);
+      for (const key of keys) if (!known.has(key)) known.set(key, id);
+      return id === paper.id ? paper : { ...paper, id };
+    });
+    return { ...outcome, papers };
   };
 }
 
@@ -474,7 +518,7 @@ function buildIdentifierSources(
   externals: Array<{ source: string; run: () => Promise<SearchResponse> }>,
   localOptions: SearchOptions,
   errors: Array<{ source: string; error: string }>,
-  onWait: OnWait,
+  run: Run,
 ): SourceSearch[] {
   const enabledSources = new Set(options.sources ?? ALL_SOURCES);
   const sources: Array<{ source: string; run: () => Promise<SearchResponse> }> = [];
@@ -484,9 +528,9 @@ function buildIdentifierSources(
   }
   sources.push(...externals);
 
-  return sources.map(({ source, run }) => ({
+  return sources.map(({ source, run: ask }) => ({
     source,
-    promise: safeSearch(run, source, errors, onWait),
+    promise: safeSearch(ask, source, errors, run),
   }));
 }
 
@@ -496,7 +540,7 @@ function buildSearches(
   options: SearchOptions,
   errors: Array<{ source: string; error: string }>,
   externalOnly = false,
-  onWait?: OnWait,
+  run?: Run,
 ): SourceSearch[] {
   const searchMap: Record<string, () => Promise<SearchResponse>> = {
     Zotero: () => searchZoteroLocal(options),
@@ -512,6 +556,8 @@ function buildSearches(
     "EUR-Lex": () => searchEurLex(options),
     "RO-Lex": () => searchRoLex(options),
     CourtListener: () => searchCourtListener(options),
+    OpenAIRE: () => searchOpenAIRE(options),
+    // DataCite is asked only for a DOI that nobody else holds
   };
 
   const sourcesToSearch = externalOnly ? EXTERNAL_SOURCES : ALL_SOURCES;
@@ -520,7 +566,7 @@ function buildSearches(
   for (const source of sourcesToSearch) {
     if (enabledSources.has(source) && searchMap[source]) {
       searches.push({
-        promise: safeSearch(searchMap[source], source, errors, onWait),
+        promise: safeSearch(searchMap[source], source, errors, run),
         source,
       });
     }
@@ -546,32 +592,63 @@ function collectResults(
   }
 }
 
-type OnWait = (source: string, waiting: boolean) => void;
+/** What the sources of one search share */
+interface Run {
+  signal?: CancelSignal;
+  onWait?: (source: string, waiting: boolean) => void;
+  unconfigured?: string[];
+}
+
+/** Statuses worth one more try, and how long to leave the source before it */
+const RETRY_AFTER_MS: Record<string, number> = { "429": 3000, "502": 1000, "503": 1000, "504": 1000 };
+
+function pause(ms: number, signal?: CancelSignal): Promise<void> {
+  return new Promise(resolve => {
+    const done = () => { clearTimeout(timer); signal?.removeEventListener("abort", done); resolve(); };
+    const timer = setTimeout(done, ms);
+    signal?.addEventListener("abort", done);
+  });
+}
 
 async function safeSearch(
   fn: () => Promise<SearchResponse>,
   source: string,
   errors: Array<{ source: string; error: string }>,
-  onWait?: OnWait,
+  run: Run = {},
 ): Promise<SearchResponse | null> {
+  const { signal, onWait } = run;
   for (let attempt = 0; attempt < 2; attempt++) {
+    if (signal?.aborted) return null;
+    const scope: RequestScope = { signal, urls: [] };
+    // An answer that turned out wrong or incomplete must be asked for again
+    const forget = () => scope.urls.forEach(dropCached);
     try {
-      const result = await fn();
+      const result: SearchResponse & { unconfigured?: boolean } = await inScope(scope, fn);
+      if (result?.unconfigured) {
+        run.unconfigured?.push(source);
+        return null;
+      }
       if (typeof Zotero !== "undefined") {
         Zotero.log("[InstantCite] " + source + " returned " + result.results.length + " results");
       }
       // Nothing to show for it, but the search did not cover this source
+      if (result?.notice) forget();
       if (result?.notice && source !== "Web") errors.push({ source, error: result.notice });
       return result;
     } catch (err) {
+      forget();
+      // Given up, not failed
+      if (signal?.aborted || err instanceof RequestCancelled) return null;
       const message = err instanceof Error ? err.message : String(err);
-      if (attempt === 0 && statusOf(message) === "429") {
+      const status = statusOf(message);
+      const wait = RETRY_AFTER_MS[status ?? ""];
+      if (attempt === 0 && wait) {
         if (typeof Zotero !== "undefined") {
-          Zotero.log("[InstantCite] " + source + " rate limited, retrying in 3s...");
+          Zotero.log("[InstantCite] " + source + " answered " + status + ", trying once more...");
         }
-        onWait?.(source, true);
-        await new Promise(r => setTimeout(r, 3000));
-        onWait?.(source, false);
+        if (status === "429") onWait?.(source, true);
+        await pause(wait, signal);
+        if (status === "429") onWait?.(source, false);
         continue;
       }
       if (typeof Zotero !== "undefined") {
@@ -582,4 +659,137 @@ async function safeSearch(
     }
   }
   return null;
+}
+
+export interface LookupOptions {
+  sources?: string[];
+  signal?: CancelSignal;
+  askConsent?: AskConsent;
+  /** Called for a value as soon as it has an answer; not `final` while a service may still add to it */
+  onAnswer?: (value: string, answer: LookupResult, final: boolean) => void;
+}
+
+export interface LookupResult {
+  results: PaperResult[];
+  /** Sources that did not answer: an empty result is then not a proof of absence */
+  failed: string[];
+  /** Sources that were needed, switched off and not allowed, comma separated */
+  refused?: string;
+}
+
+/** Ask the online sources for one identifier; no text search stands in for it. */
+export async function lookupIdentifier(kind: IdentifierKind, value: string, options: LookupOptions = {}): Promise<LookupResult> {
+  return (await lookupIdentifiers(kind, [value], options)).get(value)!;
+}
+
+/**
+ * The same for a list, in as few requests as the services allow, with one
+ * question about sources that are off. Rejects only when `signal` aborts.
+ */
+export async function lookupIdentifiers(
+  kind: IdentifierKind,
+  values: string[],
+  options: LookupOptions = {},
+): Promise<Map<string, LookupResult>> {
+  const { signal } = options;
+  const enabled = new Set(options.sources ?? ALL_SOURCES);
+  const found = new Map<string, { results: PaperResult[]; failed: Set<string> }>(
+    values.map(v => [v, { results: [], failed: new Set<string>() }]));
+  let refused: string | undefined;
+
+  /** One request about `wanted`; what it returns goes only to the values it matches exactly */
+  const ask = async (
+    source: string,
+    wanted: string[],
+    run: () => Promise<SearchResponse>,
+    matches: (paper: PaperResult, value: string) => boolean = () => true,
+  ) => {
+    const errors: Array<{ source: string; error: string }> = [];
+    const answer = await safeSearch(run, source, errors, { signal });
+    for (const value of wanted) {
+      const entry = found.get(value)!;
+      if (errors.some(e => !isNotFoundError(new Error(e.error)))) entry.failed.add(source);
+      entry.results.push(...(answer?.results ?? []).filter(p => matches(p, value)));
+    }
+  };
+  const each = (source: string, wanted: string[], run: (value: string) => Promise<SearchResponse>,
+    matches?: (paper: PaperResult, value: string) => boolean) =>
+    Promise.all(wanted.map(value => ask(source, [value], () => run(value), matches)));
+  const inChunks = (wanted: string[]) =>
+    Array.from({ length: Math.ceil(wanted.length / DOI_BATCH_SIZE) },
+      (_, i) => wanted.slice(i * DOI_BATCH_SIZE, (i + 1) * DOI_BATCH_SIZE));
+  const answerOf = (value: string): LookupResult => {
+    const entry = found.get(value)!;
+    return { results: deduplicateResults(entry.results, kind === "ISBN"), failed: [...entry.failed], refused };
+  };
+
+  /** Those of `sources` that are on; else the first one if the user agrees */
+  const allowed = (sources: string[]): string[] => {
+    const on = sources.filter(s => enabled.has(s));
+    if (on.length > 0) return on;
+    const access = new SourceAccess(sources, options.askConsent ?? (() => false));
+    if (access.require("Looking up these identifiers", [{ source: sources[0], why: `look up the ${kind}` }])) {
+      return [sources[0]];
+    }
+    refused = sources[0];
+    return [];
+  };
+
+  const pubmed = (wanted: string[], tag: "doi" | "pmid", matches: (p: PaperResult, v: string) => boolean) => {
+    if (wanted.length === 1) {
+      return ask("PubMed", wanted, () => searchPubMed({ query: wanted[0] }), matches);
+    }
+    return Promise.all(inChunks(wanted).map(chunk => ask("PubMed", chunk, () => searchPubMed({
+      query: chunk.map(v => `"${v.replace(/"/g, "")}"[${tag}]`).join(" OR "),
+      maxResults: 100,
+    }), matches)));
+  };
+
+  if (kind === "DOI") {
+    const sources = allowed(["CrossRef", "PubMed"]);
+    const exact = (p: PaperResult, v: string) => isExactMatch(p, "DOI", v);
+    const work: Array<Promise<unknown>> = [];
+    if (sources.includes("CrossRef")) {
+      // A comma would split the filter of a batch
+      const batch = values.filter(v => !v.includes(","));
+      if (batch.length > 1) work.push(...inChunks(batch).map(async chunk => {
+        // A failed batch decides nothing: each DOI is then asked for by itself
+        await ask("CrossRef", chunk, async () => {
+          const records = await lookupCrossRefDOIBatch(chunk);
+          return { source: "CrossRef", results: [...records.values()], totalCount: records.size, searchTimeMs: 0 };
+        }, exact);
+        for (const v of chunk) {
+          found.get(v)!.failed.delete("CrossRef");
+          if (!signal?.aborted && found.get(v)!.results.length) options.onAnswer?.(v, answerOf(v), false);
+        }
+      }));
+    }
+    if (sources.includes("PubMed")) work.push(pubmed(values, "doi", exact));
+    await Promise.all(work);
+    // The rest one by one: a slow one holds back nobody else
+    const inBatch = (v: string) => found.get(v)!.results.some(p => p.sources.includes("CrossRef"));
+    await Promise.all(values.map(async (v) => {
+      // A batch can come back short: only the single record says it is not there
+      if (sources.includes("CrossRef") && !inBatch(v)) await ask("CrossRef", [v], () => lookupCrossRefDOI(v), exact);
+      for (const [source, lookup] of [["DataCite", lookupDataCiteDoi], ["OpenAIRE", lookupOpenAIREDoi]] as const) {
+        if (enabled.has(source) && found.get(v)!.results.length === 0) await ask(source, [v], () => lookup(v), exact);
+      }
+      if (!signal?.aborted) options.onAnswer?.(v, answerOf(v), true);
+    }));
+  } else if (kind === "PMID") {
+    if (allowed(["PubMed"]).length) await pubmed(values, "pmid", (p, v) => isExactMatch(p, "PMID", v));
+  } else if (kind === "PMCID") {
+    if (allowed(["EuropePMC"]).length) {
+      await each("EuropePMC", values,
+        v => searchEuropePMC({ query: `PMCID:${v.toUpperCase().replace(/[^A-Z0-9]/g, "")}`, maxResults: 2 }),
+        (p, v) => isExactMatch(p, "PMCID", v));
+    }
+  } else {
+    const catalogues = { OpenLibrary: searchOpenLibrary, BCUB: searchBCUB, CrossRef: searchCrossRef };
+    await Promise.all(allowed(Object.keys(catalogues)).map(source =>
+      each(source, values, v => catalogues[source as keyof typeof catalogues]({ query: v }))));
+  }
+
+  if (signal?.aborted) throw new RequestCancelled();
+  return new Map(values.map(v => [v, answerOf(v)]));
 }

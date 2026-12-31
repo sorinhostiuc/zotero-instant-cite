@@ -11,7 +11,8 @@ export function renderResults(
   onSelect: SelectCallback,
   onAction: ActionCallback,
   selectedIds: Set<string>,
-  docItemIds?: Set<number>,
+  /** Citations of the work in this document, or only whether there is one */
+  isCited: (paper: PaperResult) => boolean | number = () => false,
 ) {
   const container = doc.getElementById("results-container");
   if (!container) return;
@@ -27,8 +28,7 @@ export function renderResults(
   }
 
   for (const paper of papers) {
-    const isInDocument = docItemIds ? docItemIds.has((paper as any)._zoteroItemId) : false;
-    container.appendChild(createResultCard(doc, paper, onSelect, onAction, selectedIds.has(paper.id), isInDocument, kept.take(paper.id)));
+    container.appendChild(createResultCard(doc, paper, onSelect, onAction, selectedIds.has(paper.id), isCited(paper), kept.take(paper.id)));
   }
   kept.restoreFocus();
 }
@@ -72,13 +72,19 @@ function keepCardState(container: HTMLElement) {
   };
 }
 
+/** Types worth telling apart from a journal article */
+const TYPE_BADGES: Record<string, string> = {
+  book: "Book", bookSection: "Chapter", report: "Report", thesis: "Thesis", preprint: "Preprint",
+  dataset: "Dataset", computerProgram: "Software", conferencePaper: "Conference paper", webpage: "Web page",
+};
+
 function createResultCard(
   doc: Document,
   paper: PaperResult,
   onSelect: SelectCallback,
   onAction: ActionCallback,
   isSelected: boolean,
-  isInDocument = false,
+  cited: boolean | number = false,
   kept: KeptControls = {},
 ): HTMLElement {
   const card = doc.createElement("div");
@@ -129,9 +135,17 @@ function createResultCard(
   meta.textContent = parts.join(" \u2022 ");
   content.appendChild(meta);
 
+  checkbox.setAttribute("aria-label", "Select: " + (paper.shownTitle ?? paper.title));
+
   // Badges
   const badges = doc.createElement("div");
   badges.className = "result-badges";
+  if (cited) {
+    const times = Number(cited) > 1 ? ` \u00b7 ${cited}\u00d7` : "";
+    badges.appendChild(makeBadge(doc, "Cited in this document" + times, "badge-doc"));
+  }
+  const type = TYPE_BADGES[paper.itemType ?? ""] ?? (paper.isbn && !paper.itemType ? "Book" : undefined);
+  if (type) badges.appendChild(makeBadge(doc, type, "badge-book"));
   if (paper.citationCount && paper.citationCount > 0) {
     badges.appendChild(makeBadge(doc, `Cited ${paper.citationCount}x`, "badge-citations"));
   }
@@ -141,17 +155,11 @@ function createResultCard(
   if (paper.pdfUrl) {
     badges.appendChild(makeBadge(doc, "PDF", "badge-pdf"));
   }
-  if (paper.isbn) {
-    badges.appendChild(makeBadge(doc, "Book", "badge-book"));
-  }
   if (paper.itemType === "case") {
     badges.appendChild(makeBadge(doc, "Case Law", "badge-case"));
   }
   if (paper.itemType === "statute") {
     badges.appendChild(makeBadge(doc, "Legislation", "badge-legislation"));
-  }
-  if (isInDocument) {
-    badges.appendChild(makeBadge(doc, "In Document", "badge-doc"));
   }
   content.appendChild(badges);
 
@@ -333,14 +341,26 @@ export function hideLoading(doc: Document) {
   doc.querySelector("#results-container > .loading")?.remove();
 }
 
-export function updateSourceTabs(doc: Document, counts: Record<string, number>, total: number) {
+export function updateSourceTabs(
+  doc: Document,
+  counts: Record<string, number>,
+  total: number,
+  /** Sources that have not answered yet, and those not asked for lack of a token */
+  pending: string[] = [],
+  unconfigured: string[] = [],
+) {
   const allBadge = doc.querySelector('.tab[data-source="all"] .badge');
   if (allBadge) allBadge.textContent = String(total);
 
   // A source without hits is absent from counts: clear what the last search left.
-  doc.querySelectorAll('.tab:not([data-source="all"]) .badge').forEach(badge => { badge.textContent = "0"; });
-  for (const [source, count] of Object.entries(counts)) {
-    const badge = doc.querySelector('.tab[data-source="' + source + '"] .badge');
-    if (badge) badge.textContent = String(count);
-  }
+  doc.querySelectorAll('.tab:not([data-source="all"])').forEach((tab) => {
+    const source = (tab as HTMLElement).dataset?.source ?? "";
+    const badge = tab.querySelector(".badge");
+    if (!badge) return;
+    const waiting = pending.includes(source), off = unconfigured.includes(source);
+    badge.textContent = waiting ? "\u2026" : off ? "\u2013" : String(counts[source] ?? 0);
+    const title = waiting ? "Still searching" : off ? "Not searched: it needs a free API token (settings)" : "";
+    if (title) tab.setAttribute("title", title);
+    else tab.removeAttribute("title");
+  });
 }

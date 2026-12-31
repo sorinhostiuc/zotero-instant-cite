@@ -15,8 +15,8 @@ describe("compact citation layout", () => {
   it("keeps selected citation details to a two-row default height", () => {
     expect(cssRule(".citation-details-panel")).toContain("max-height: 96px;");
     expect(cssRule(".citation-detail-row")).toContain("padding: 2px 0;");
-    expect(cssRule(".citation-detail-title")).toContain("font-size: 10px;");
-    expect(cssRule(".citation-detail-input")).toContain("font-size: 10px;");
+    expect(cssRule(".citation-detail-title")).toContain("font-size: 11px;");
+    expect(cssRule(".citation-detail-input")).toContain("font-size: 11px;");
   });
 
   it("renders existing citation cards as dense two-line rows by default", () => {

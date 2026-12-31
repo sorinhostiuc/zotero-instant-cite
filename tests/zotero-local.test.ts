@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { addQueryCondition, selectLocalSearchItemIds } from "../src/modules/api/zotero-local";
+import { addQueryCondition, selectLocalResults } from "../src/modules/api/zotero-local";
 
 describe("addQueryCondition", () => {
   const fakeSearch = () => ({ addCondition: vi.fn() });
@@ -35,26 +35,26 @@ describe("addQueryCondition", () => {
   });
 });
 
-describe("selectLocalSearchItemIds", () => {
-  it("limits first, then prioritizes cited items inside the preserved window", () => {
-    const itemIds = Array.from({ length: 120 }, (_, i) => i + 1);
-    const prioritized = new Set([110, 111, 112]);
+describe("selectLocalResults", () => {
+  const item = (id: number, title = "Ledger entry " + id) =>
+    ({ id: "zotero-local:" + id, title, authors: [], year: 2000, isOpenAccess: false, sources: ["Zotero"], _zoteroItemId: id }) as any;
+  const many = Array.from({ length: 130 }, (_, i) => item(i + 1));
 
-    const result = selectLocalSearchItemIds(itemIds, prioritized, 100);
-
-    expect(result).toHaveLength(100);
-    expect(result).toContain(100);
-    expect(result).not.toContain(110);
-    expect(result).not.toContain(120);
+  it("never loses a cited match, however many come before it", () => {
+    const results = selectLocalResults(many, "ledger", new Set([130, 128]));
+    expect(results).toHaveLength(102);
+    expect(results.slice(0, 2).map(p => p.id)).toEqual(["zotero-local:128", "zotero-local:130"]);
   });
 
-  it("moves prioritized items to the front when they are inside the preserved window", () => {
-    const itemIds = [7, 8, 9, 10, 11];
-    const prioritized = new Set([10, 8]);
+  it("keeps the most relevant of the others, not the first of the database", () => {
+    const results = selectLocalResults([...many, item(131, "Ledger")], "ledger entry 77", undefined, 5);
+    expect(results).toHaveLength(5);
+    expect(results[0].id).toBe("zotero-local:77");
+  });
 
-    const result = selectLocalSearchItemIds(itemIds, prioritized, 5);
-
-    expect(result.slice(0, 2)).toEqual([8, 10]);
-    expect(result).toEqual([8, 10, 7, 9, 11]);
+  it("keeps the copy of a work cited by a co-author", () => {
+    const work = { itemId: null, count: 1, lastIndex: 0, title: "Ledger entry 130" };
+    const context = { status: "ready", works: [work], itemIds: new Set(), find: (p: any) => p._zoteroItemId === 130 ? work : undefined } as any;
+    expect(selectLocalResults(many, "ledger", context)[0].id).toBe("zotero-local:130");
   });
 });

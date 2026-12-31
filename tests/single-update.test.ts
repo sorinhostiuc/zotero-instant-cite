@@ -115,6 +115,32 @@ describe("AutoUpdate for one item", () => {
     expect(done.heldBack).toBe(1);
   });
 
+  it.each([["library", false], ["completed online", true]])(
+    "asks in every mode when the DOI belongs to another work of the same author and year: %s card", async (_, mixed) => {
+      const item = add({ DOI: "10.1000/a", date: "2020" });
+      const own = paper({ doi: "10.1000/a", _zoteroItemId: item.id, sources: ["Zotero"] });
+      const online = paper({ title: "Bone density of saints and sinners in rural parishes of the north", doi: "10.1000/a", volume: "7", pages: "1-9", journal: "Other Journal", sources: ["CrossRef"], statedType: "journalArticle" });
+      for (const mode of ["silent", "hybrid", "preview"]) {
+        answer(online);
+        m.preview.mockClear();
+        const [card] = mixed ? deduplicateResults([own, { ...online }]) : [own];
+        await run({ ...card, _zoteroItemId: item.id, sources: mixed ? ["Zotero", "CrossRef"] : ["Zotero"] }, mode);
+        expect(item.saveTx).not.toHaveBeenCalled();
+        const rows = m.preview.mock.calls[0][1];
+        expect(rows.map((r: any) => r.field)).toEqual(expect.arrayContaining(["title", "volume", "pages"]));
+        expect(rows.every((r: any) => r.uncertain)).toBe(true);
+      }
+    });
+
+  it("silent still fills the gaps under a shortened title or one with markup", async () => {
+    for (const title of [TITLE + ": a cohort study", "Outcomes of <i>hip fracture</i> surgery in older adults"]) {
+      const item = add({ DOI: "10.1000/a", date: "2020" });
+      answer(paper({ title, doi: "10.1000/a", volume: "7", sources: ["CrossRef"], statedType: "journalArticle" }));
+      await run(paper({ doi: "10.1000/a", _zoteroItemId: item.id, sources: ["Zotero"] }), "silent");
+      expect(item.fields.volume).toBe("7");
+    }
+  });
+
   it("judges the record by the item, not by a search card that already absorbed it", async () => {
     const item = add({ DOI: "10.1000/a" });
     const own = paper({ doi: "10.1000/a", _zoteroItemId: item.id, sources: ["Zotero"] });
@@ -124,6 +150,18 @@ describe("AutoUpdate for one item", () => {
     await run(card, "silent");
     expect(item.saveTx).not.toHaveBeenCalled();
     expect(m.preview.mock.calls[0][1].every((d: any) => d.uncertain)).toBe(true);
+  });
+
+  it("fills the gaps of the item, not of the card that the sources completed", async () => {
+    const item = add({ DOI: "10.1000/a" });
+    const own = paper({ doi: "10.1000/a", _zoteroItemId: item.id, sources: ["Zotero"] });
+    const online = paper({ doi: "10.1000/a", volume: "7", issue: "2", sources: ["CrossRef"], statedType: "journalArticle" });
+    const [card] = deduplicateResults([own, online]);
+    expect(card.volume).toBe("7");
+    answer(online);
+    const done = await run(card, "silent");
+    expect([item.fields.volume, item.fields.issue]).toEqual(["7", "2"]);
+    expect(done.status).toBe("updated");
   });
 
   it("does not trust a title hit that was merged with a library row", async () => {

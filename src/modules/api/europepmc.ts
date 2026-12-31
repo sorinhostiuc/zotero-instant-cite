@@ -86,6 +86,7 @@ function parseEuropePMCResults(data: any): PaperResult[] {
       pages: item.pageInfo ?? undefined,
       doi,
       pmid,
+      pmcid: item.pmcid || undefined,
       statedType: item.source === "PPR" ? "preprint"
         : [item.pubTypeList?.pubType ?? [], item.pubType ?? ""].flat().join(";").split(";")
           .some((t: string) => t.trim().toLowerCase() === "journal article") ? "journalArticle" : undefined,

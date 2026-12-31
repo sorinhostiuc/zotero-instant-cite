@@ -1,4 +1,6 @@
 import type { PaperResult } from "../api/types";
+import { normalizeTitle, sameDoi, sameTitle } from "./doi";
+import { isRepositoryCopy, shareAuthor } from "./match";
 import { isLegislativeReference, parseLegislativeReference } from "./legislative-detector";
 import { normalizeForSearch } from "./text-normalizer";
 
@@ -86,7 +88,7 @@ export function scoreRelevance(paper: PaperResult, query: string): number {
   // ranking falls through to citation count + recency — which can promote a
   // completely unrelated paper that shares the search topic.
   const doiQuery = normalizeDOIQuery(query);
-  if (doiQuery && paper.doi && paper.doi.toLowerCase() === doiQuery) {
+  if (doiQuery && sameDoi(paper.doi, doiQuery)) {
     return 1000;
   }
 
@@ -214,8 +216,38 @@ export function scoreRelevance(paper: PaperResult, query: string): number {
   return Math.max(0, score);
 }
 
+/**
+ * How many of the words searched for the record accounts for, whether they name
+ * its title, its people or its year. Apart from scoreRelevance, which also decides
+ * when the library is enough: "Ionescu 2018" must not keep the search offline.
+ */
+function scoreFit(paper: PaperResult, query: string): number {
+  const terms = extractTerms(query);
+  if (terms.length === 0) return 0;
+  const title = normalizeForSearch(paper.title);
+  const names = new Set(plainPhrase(normalizeForSearch(paper.authors.map(a => a.name).join(" "))).split(" "));
+  const years = [paper.year, ...(paper.altYears ?? [])].map(String);
+  const found = terms.filter(t => title.includes(t) || years.includes(t) || plainPhrase(t).split(" ").every(w => names.has(w)));
+  return Math.pow(found.length / terms.length, 1.5) * 30 + (sameTitle(paper.title, query) ? 30 : 0);
+}
+
 export function rankResults(papers: PaperResult[], query: string): PaperResult[] {
-  return papers
-    .map((p) => ({ ...p, relevanceScore: scoreRelevance(p, query) }))
-    .sort((a, b) => (b.relevanceScore ?? 0) - (a.relevanceScore ?? 0));
+  return besideTheirArticles(papers
+    .map((p) => ({ ...p, relevanceScore: scoreRelevance(p, query) + scoreFit(p, query) }))
+    .sort((a, b) => (b.relevanceScore ?? 0) - (a.relevanceScore ?? 0)));
+}
+
+/** A preprint and its article are two cards, one under the other: the better placed keeps its place. */
+function besideTheirArticles(papers: PaperResult[]): PaperResult[] {
+  const titleOf = (p: PaperResult) => normalizeTitle(p.title).replace(/ preprint$/, "");
+  const byTitle = new Map<string, PaperResult[]>();
+  for (const p of papers) byTitle.set(titleOf(p), [...byTitle.get(titleOf(p)) ?? [], p]);
+  const placed = new Set<PaperResult>();
+  for (const p of papers) {
+    placed.add(p);
+    for (const q of byTitle.get(titleOf(p))!) {
+      if (isRepositoryCopy(p) !== isRepositoryCopy(q) && shareAuthor(p.authors, q.authors)) placed.add(q);
+    }
+  }
+  return [...placed];
 }

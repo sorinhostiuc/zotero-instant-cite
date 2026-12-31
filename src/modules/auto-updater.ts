@@ -286,6 +286,8 @@ function isBetterAbstract(candidate: string | undefined, current: string | undef
 /** `own` is the library item: a search card may already hold values of the record it is compared with. */
 export async function findAndMergeUpdates(
   paper: PaperResult, own: WorkFacts = factsOfPaper(paper), access = new SourceAccess(),
+  /** What is held now, when `paper` is only what to look for */
+  held: PaperResult = paper,
 ): Promise<AutoUpdateResult> {
   const uses: Use[] = [];
   if (paper.doi) uses.push({ sources: ["CrossRef", "PubMed"], why: "look up the DOI" });
@@ -336,7 +338,7 @@ export async function findAndMergeUpdates(
   // Accumulate the best value per field: each match is compared with what the
   // earlier ones already improved, so a poorer record never replaces a better one.
   const allDiffs = new Map<string, FieldDiff>();
-  const mergedPaper: PaperResult = { ...paper };
+  const mergedPaper: PaperResult = { ...held };
   // Certain records first, so that an uncertain one only proposes what they left open.
   const ranked = matches.map(match => ({
     match, uncertain: !isCertainMatch(own, match), typed: typeWarning(own.itemType ?? recordType(paper), recordType(match)),
@@ -416,7 +418,8 @@ function isCertainMatch(own: WorkFacts, match: PaperResult): boolean {
   if (match.sources?.includes("Zotero") && match.sources.length > 1) return false;
   const byIdentifier = sameDoi(own.doi, match.doi)
     || (!!own.pmid && own.pmid === match.pmid) || (!!own.isbn && own.isbn === match.isbn);
-  return certainMatch(own, match, byIdentifier);
+  // An identifier typed wrong leads to another work, which can have the same author and year
+  return titlesAgree(own.title, match.title) && certainMatch(own, match, byIdentifier);
 }
 
 function applyDiffToPaper(paper: PaperResult, diff: FieldDiff): void {

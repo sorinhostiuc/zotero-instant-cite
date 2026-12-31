@@ -1,3 +1,6 @@
+import type { DocumentContext } from "../contracts";
+import type { CancelSignal } from "./base-client";
+
 export interface Author {
   name: string;
   // Structured name parts — populated by APIs that provide them (PubMed, Europe PMC,
@@ -31,8 +34,12 @@ export interface PaperResult {
   number?: string;              // Report number
   place?: string;               // Publication place (city)
   conference?: string;          // Conference name of a proceedings paper
+  thesisType?: string;          // "Doctoral thesis", "Master thesis", ...
+  version?: string;             // Version of a dataset or program
+  programmingLanguage?: string;
   doi?: string;
   pmid?: string;
+  pmcid?: string;               // With its prefix: "PMC123456"
   openalexId?: string;
   /** The records merged into this one may be of different works: nothing is ticked for the user */
   conflicting?: boolean;
@@ -72,6 +79,8 @@ export interface SearchOptions {
   openAccessOnly?: boolean;
   sources?: string[];           // Which sources to search (default: all)
   prioritizedItemIds?: Set<number>; // Local Zotero item IDs to keep first
+  documentContext?: DocumentContext; // Works cited in the active document; replaces the ids above
+  signal?: CancelSignal;        // Aborted when nobody waits for the search any more
   fields?: AdvancedFields;      // Advanced search; `query` then holds only the free text
 }
 

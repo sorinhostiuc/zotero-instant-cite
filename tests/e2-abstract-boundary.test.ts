@@ -62,6 +62,7 @@ describe("M8 each source hands over plain text", () => {
       .toBe("E. coli p<0.05");
   });
   it("CourtListener", async () => {
+    (globalThis as any).Zotero.Prefs.get = () => "token"; // asked only with a token
     json({ results: [{ cluster_id: 1, caseName: "A v. B", court: "Court X", opinions: [{ snippet: "<mark>p&lt;0.05</mark> &amp; n<5" }] }] });
     expect(await first(searchCourtListener)).toBe("p<0.05 & n<5");
   });

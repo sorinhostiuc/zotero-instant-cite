@@ -7,10 +7,10 @@ import { normalizeForSearch } from "./text-normalizer";
  * type also prunes the source list (the result filter still applies).
  */
 export const TYPE_SOURCES: Record<AdvancedItemType, string[]> = {
-  article: ["Zotero", "PubMed", "EuropePMC", "CrossRef", "OpenAlex", "DOAJ", "BCUB"],
-  book: ["Zotero", "CrossRef", "OpenAlex", "OpenLibrary", "LoC", "BCUB"],
-  chapter: ["Zotero", "CrossRef", "OpenAlex"],
-  thesis: ["Zotero", "CrossRef", "OpenAlex", "BCUB", "LoC"],
+  article: ["Zotero", "PubMed", "EuropePMC", "CrossRef", "OpenAlex", "DOAJ", "BCUB", "OpenAIRE"],
+  book: ["Zotero", "CrossRef", "OpenAlex", "OpenLibrary", "LoC", "BCUB", "OpenAIRE"],
+  chapter: ["Zotero", "CrossRef", "OpenAlex", "OpenAIRE"],
+  thesis: ["Zotero", "CrossRef", "OpenAlex", "BCUB", "LoC", "OpenAIRE"],
   legal: ["Zotero", "ECHR", "EUR-Lex", "RO-Lex", "CourtListener"],
 };
 

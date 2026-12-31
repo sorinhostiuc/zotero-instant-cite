@@ -99,6 +99,7 @@ export async function buildItem(paper: PaperResult, libraryID: number = Zotero.L
       // Theses carry the awarding institution instead of a container title
       const university = paper.publisher || paper.journal;
       if (university) trySetField(item, "university", university);
+      if (paper.thesisType) trySetField(item, "thesisType", paper.thesisType);
     } else if (itemType === "bookSection") {
       if (paper.journal) trySetField(item, "bookTitle", paper.journal);
       if (paper.publisher) trySetField(item, "publisher", paper.publisher);
@@ -110,6 +111,13 @@ export async function buildItem(paper: PaperResult, libraryID: number = Zotero.L
       const issuer = paper.publisher || paper.journal;
       if (issuer) trySetField(item, itemType === "preprint" ? "repository" : "institution", issuer);
       if (itemType === "report" && paper.number) trySetField(item, "reportNumber", paper.number);
+    } else if (itemType === "dataset" || itemType === "computerProgram") {
+      const issuer = paper.publisher || paper.journal;
+      if (issuer) trySetField(item, itemType === "dataset" ? "repository" : "company", issuer);
+      if (paper.version) trySetField(item, "versionNumber", paper.version);
+      if (paper.programmingLanguage) trySetField(item, "programmingLanguage", paper.programmingLanguage);
+    } else if (itemType === "document") {
+      if (paper.publisher) trySetField(item, "publisher", paper.publisher);
     } else if (itemType === "book") {
       // The container of a book is often its series, not who published it.
       const publisher = paper.publisher || paper.journal;
@@ -126,7 +134,8 @@ export async function buildItem(paper: PaperResult, libraryID: number = Zotero.L
     if (paper.doi) item.setField("DOI", paper.doi);
     if (paper.isbn) trySetField(item, "ISBN", paper.isbn);
     // A Bookshelf record without a DOI is found only through its address.
-    if (paper.pmid && !paper.doi && paper.url) trySetField(item, "url", paper.url);
+    // So is a work of a repository that gives it no DOI.
+    if (!paper.doi && paper.url && (paper.pmid || URL_TYPES.has(itemType))) trySetField(item, "url", paper.url);
     if (abstract) item.setField("abstractNote", abstract);
   }
 
@@ -215,13 +224,19 @@ function addAuthorsToItem(item: Zotero.Item, paper: PaperResult) {
   }
 }
 
-/** The record's role, or contributor where the item type has no such creator. */
+/**
+ * The record's role, or contributor where the item type has no such creator.
+ * Some types name their author otherwise: programmer, presenter, inventor.
+ */
 function roleFor(item: Zotero.Item, role = "author"): string {
   const types = (Zotero as any).CreatorTypes;
-  if (role === "author" || !types?.isValidForItemType) return role;
-  return types.isValidForItemType(types.getID(role), (Zotero as any).ItemTypes.getID(item.itemType))
-    ? role : "contributor";
+  if (!types?.isValidForItemType) return role;
+  const itemTypeID = (Zotero as any).ItemTypes.getID(item.itemType);
+  if (types.isValidForItemType(types.getID(role), itemTypeID)) return role;
+  return role === "author" ? types.getName(types.getPrimaryIDForType(itemTypeID)) : "contributor";
 }
+
+const URL_TYPES = new Set(["thesis", "report", "preprint", "dataset", "computerProgram", "document", "presentation", "conferencePaper"]);
 
 /** Safely set a field, ignoring errors for unsupported fields */
 function trySetField(item: Zotero.Item, field: string, value: string) {

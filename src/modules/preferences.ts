@@ -18,6 +18,7 @@ const DEFAULTS: Record<string, string | number | boolean> = {
   // Sources: JSON array of disabled source names (e.g. ["OpenLibrary"]).
   // LoC often blocks automated JSON requests with Cloudflare, so keep it opt-in.
   "disabledSources": "[\"LoC\"]",
+  "sourcesMigrated": false,
 
   // Search timeout in seconds (1–30)
   "searchTimeout": 15,
@@ -58,6 +59,9 @@ const DEFAULTS: Record<string, string | number | boolean> = {
 
   // Optional OpenAlex API key; without one OpenAlex allows a small daily quota
   "openAlexApiKey": "",
+
+  // CourtListener answers only with the free token of an account
+  "courtListenerToken": "",
 };
 
 function key(name: string): string {
@@ -148,7 +152,26 @@ export function getDefaultSortDir(): "asc" | "desc" {
   return v === "asc" ? "asc" : "desc";
 }
 
+/**
+ * Sources added in 0.7.0 are on for whoever never changed the list. Who did
+ * gets them off, once: a source is not contacted unasked.
+ */
+function migrateSources() {
+  try {
+    if (getPref<boolean>("sourcesMigrated")) return;
+    const raw = Zotero.Prefs.get(key("disabledSources"));
+    const off: unknown = typeof raw === "string" ? JSON.parse(raw) : null;
+    if (Array.isArray(off) && !(off.length === 1 && off[0] === "LoC")) {
+      setPref("disabledSources", JSON.stringify([...new Set([...off, "OpenAIRE", "DataCite"])]));
+    }
+    setPref("sourcesMigrated", true);
+  } catch {
+    // Preferences that cannot be read or parsed are dealt with by the reader below
+  }
+}
+
 export function getDisabledSources(): string[] {
+  migrateSources();
   try {
     const raw = getPref<string>("disabledSources");
     const arr = JSON.parse(raw);
@@ -175,6 +198,7 @@ export function getAutoUpdateSortOrder(): AutoUpdateSortOrder {
 
 export function setDisabledSources(sources: string[]): void {
   setPref("disabledSources", JSON.stringify(sources));
+  setPref("sourcesMigrated", true);
 }
 
 /** All preference definitions for the settings dialog */
@@ -291,6 +315,14 @@ export const PREF_DEFS: PrefDef[] = [
     placeholder: "optional",
     description: "Optional. Raises the OpenAlex daily quota; get a free key in your openalex.org account settings",
   },
+  {
+    name: "courtListenerToken",
+    label: "CourtListener API token",
+    type: "text",
+    secret: true,
+    placeholder: "optional",
+    description: "CourtListener is searched only with a token; get a free one in your courtlistener.com profile",
+  },
 ];
 
 export function getOpenAlexApiKey(): string {
@@ -312,4 +344,6 @@ export const ALL_SOURCE_NAMES = [
   { id: "EUR-Lex", label: "EUR-Lex (Legislation)" },
   { id: "RO-Lex", label: "RO-Lex (Legislație RO)" },
   { id: "CourtListener", label: "CourtListener (US Case Law)" },
+  { id: "OpenAIRE", label: "OpenAIRE" },
+  { id: "DataCite", label: "DataCite (DOI lookup only)" },
 ];

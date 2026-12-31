@@ -30,7 +30,7 @@ export function resetCitationDialogSurface(doc: Document, options: ResetOptions)
 
   const citeBtn = doc.getElementById("add-cite-btn") as HTMLElement | null;
   if (citeBtn) {
-    citeBtn.textContent = "Cite Selected";
+    citeBtn.textContent = "Insert (Shift+Enter)";
     citeBtn.style.pointerEvents = "";
     citeBtn.style.color = "";
   }

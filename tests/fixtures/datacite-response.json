@@ -1,0 +1,390 @@
+{
+ "dataset": {
+  "attributes": {
+   "doi": "10.5281/zenodo.14582029",
+   "titles": [
+    {
+     "title": "OpenAIRE Graph Dataset"
+    }
+   ],
+   "creators": [
+    {
+     "name": "Manghi, Paolo",
+     "nameType": "Personal",
+     "givenName": "Paolo",
+     "familyName": "Manghi",
+     "affiliation": [
+      "CNR - ISTI"
+     ],
+     "nameIdentifiers": [
+      {
+       "nameIdentifier": "0000-0001-7291-3210",
+       "nameIdentifierScheme": "ORCID"
+      }
+     ]
+    },
+    {
+     "name": "Atzori, Claudio",
+     "nameType": "Personal",
+     "givenName": "Claudio",
+     "familyName": "Atzori",
+     "affiliation": [
+      "CNR - ISTI"
+     ],
+     "nameIdentifiers": [
+      {
+       "nameIdentifier": "0000-0001-9613-6639",
+       "nameIdentifierScheme": "ORCID"
+      }
+     ]
+    },
+    {
+     "name": "Bardi, Alessia",
+     "nameType": "Personal",
+     "givenName": "Alessia",
+     "familyName": "Bardi",
+     "affiliation": [
+      "CNR - ISTI"
+     ],
+     "nameIdentifiers": [
+      {
+       "nameIdentifier": "0000-0002-1112-1292",
+       "nameIdentifierScheme": "ORCID"
+      }
+     ]
+    }
+   ],
+   "publisher": "OpenAIRE",
+   "publicationYear": 2025,
+   "types": {
+    "ris": "DATA",
+    "bibtex": "misc",
+    "citeproc": "dataset",
+    "schemaOrg": "Dataset",
+    "resourceType": "",
+    "resourceTypeGeneral": "Dataset"
+   },
+   "container": {},
+   "version": "9.0.0",
+   "rightsList": [
+    {
+     "rights": "Creative Commons Attribution 4.0 International",
+     "rightsUri": "https://creativecommons.org/licenses/by/4.0/legalcode",
+     "schemeUri": "https://spdx.org/licenses/",
+     "rightsIdentifier": "cc-by-4.0",
+     "rightsIdentifierScheme": "SPDX"
+    }
+   ],
+   "descriptions": [
+    {
+     "description": "The OpenAIRE Graph is exported as several dataset, so you can download the parts you are interested into.\n\npublication_[part].tar: metadata records about research literature (includes types of publica",
+     "descriptionType": "Abstract"
+    }
+   ],
+   "citationCount": 0
+  }
+ },
+ "preprint": {
+  "attributes": {
+   "doi": "10.48550/arxiv.1706.03762",
+   "titles": [
+    {
+     "title": "Attention Is All You Need"
+    }
+   ],
+   "creators": [
+    {
+     "name": "Vaswani, Ashish",
+     "nameType": "Personal",
+     "givenName": "Ashish",
+     "familyName": "Vaswani",
+     "affiliation": [],
+     "nameIdentifiers": []
+    },
+    {
+     "name": "Shazeer, Noam",
+     "nameType": "Personal",
+     "givenName": "Noam",
+     "familyName": "Shazeer",
+     "affiliation": [],
+     "nameIdentifiers": []
+    },
+    {
+     "name": "Parmar, Niki",
+     "nameType": "Personal",
+     "givenName": "Niki",
+     "familyName": "Parmar",
+     "affiliation": [],
+     "nameIdentifiers": []
+    }
+   ],
+   "publisher": "arXiv",
+   "publicationYear": 2017,
+   "types": {
+    "ris": "GEN",
+    "bibtex": "misc",
+    "citeproc": "article",
+    "schemaOrg": "CreativeWork",
+    "resourceType": "Article",
+    "resourceTypeGeneral": "Preprint"
+   },
+   "container": {},
+   "version": "7",
+   "rightsList": [
+    {
+     "rights": "arXiv.org perpetual, non-exclusive license",
+     "rightsUri": "http://arxiv.org/licenses/nonexclusive-distrib/1.0/"
+    }
+   ],
+   "descriptions": [
+    {
+     "description": "The dominant sequence transduction models are based on complex recurrent or convolutional neural networks in an encoder-decoder configuration. The best performing models also connect the encoder and d",
+     "descriptionType": "Abstract"
+    }
+   ],
+   "citationCount": 98
+  }
+ },
+ "thesisText": {
+  "attributes": {
+   "doi": "10.14288/1.0340950",
+   "titles": [
+    {
+     "title": "Food insecurity in Greater Vancouver : a mixed methods exploratory study with food bank members"
+    }
+   ],
+   "creators": [
+    {
+     "name": "Holmes, Eleanor",
+     "nameType": "Personal",
+     "givenName": "Eleanor",
+     "familyName": "Holmes",
+     "affiliation": [],
+     "nameIdentifiers": []
+    }
+   ],
+   "publisher": "University of British Columbia",
+   "publicationYear": 2017,
+   "types": {
+    "ris": "RPRT",
+    "bibtex": "article",
+    "citeproc": "article-journal",
+    "schemaOrg": "ScholarlyArticle",
+    "resourceType": "Text",
+    "resourceTypeGeneral": "Text"
+   },
+   "container": {},
+   "version": "1",
+   "rightsList": [],
+   "descriptions": [
+    {
+     "description": "Background: Household food insecurity (HFI), defined as limited access to adequate, safe, and nutritious food, was estimated to affect 13% of Canadian households in 2012. In Canada, one of the primary",
+     "descriptionType": "Abstract"
+    }
+   ],
+   "citationCount": 0
+  }
+ },
+ "masterThesis": {
+  "attributes": {
+   "doi": "10.17615/2znq-pq17",
+   "titles": [
+    {
+     "title": "Frictionless expectations: when bioethics travels to Serbia"
+    }
+   ],
+   "creators": [
+    {
+     "name": "Lassiter, Dragana",
+     "nameType": "Personal",
+     "affiliation": [
+      "University of North Carolina at Chapel Hill"
+     ],
+     "nameIdentifiers": []
+    }
+   ],
+   "publisher": "University of North Carolina at Chapel Hill",
+   "publicationYear": 2011,
+   "types": {
+    "ris": "RPRT",
+    "bibtex": "article",
+    "citeproc": "article-journal",
+    "schemaOrg": "ScholarlyArticle",
+    "resourceType": "Masters Thesis",
+    "resourceTypeGeneral": "Text"
+   },
+   "container": {},
+   "version": null,
+   "rightsList": [
+    {
+     "rights": "In Copyright",
+     "rightsUri": "http://rightsstatements.org/vocab/InC/1.0/"
+    }
+   ],
+   "descriptions": [
+    {
+     "description": "Over the last seven years, the European Union (EU) has promoted the institutionalization of bioethics in Serbia as part of EU citizenship. This paper looks at what it is about bioethics that makes it ",
+     "descriptionType": "Abstract"
+    }
+   ],
+   "citationCount": 0
+  }
+ },
+ "conference": {
+  "attributes": {
+   "doi": "10.4230/lipics.icalp.2016.1",
+   "titles": [
+    {
+     "lang": "en",
+     "title": "Compute Choice (Invited Talk)"
+    }
+   ],
+   "creators": [
+    {
+     "name": "Shah, Devavrat",
+     "nameType": "Personal",
+     "givenName": "Devavrat",
+     "familyName": "Shah",
+     "affiliation": [],
+     "nameIdentifiers": []
+    }
+   ],
+   "publisher": "Schloss Dagstuhl – Leibniz-Zentrum für Informatik",
+   "publicationYear": 2016,
+   "types": {
+    "ris": "CPAPER",
+    "bibtex": "inproceedings",
+    "citeproc": "",
+    "schemaOrg": "Article",
+    "resourceType": "Invited Talk",
+    "resourceTypeGeneral": "ConferencePaper"
+   },
+   "container": {
+    "type": "Series",
+    "identifier": "10.4230/LIPIcs.ICALP.2016",
+    "identifierType": "DOI",
+    "title": "LIPIcs, Volume 55, ICALP 2016",
+    "volume": "55",
+    "number": "1",
+    "firstPage": "1:1",
+    "lastPage": "1:1"
+   },
+   "version": null,
+   "rightsList": [
+    {
+     "lang": "en",
+     "rights": "Creative Commons Attribution 3.0 Unported license",
+     "rightsUri": "https://creativecommons.org/licenses/by/3.0/legalcode",
+     "rightsIdentifier": "cc by 3.0"
+    },
+    {
+     "rights": "info:eu-repo/semantics/openAccess"
+    }
+   ],
+   "descriptions": [
+    {
+     "lang": "en",
+     "description": "In this talk, we shall discuss the question of learning distribution over permutations of n choices based on partial observations. This is central to capturing the so called \"choice\" in a variety of c",
+     "descriptionType": "Abstract"
+    }
+   ],
+   "citationCount": 0
+  }
+ },
+ "nothing": {
+  "attributes": {
+   "doi": "10.18452/1234",
+   "titles": [
+    {
+     "title": "IPv6 an der TU Kaiserslautern"
+    }
+   ],
+   "creators": [
+    {
+     "name": "Esselen, Thomas",
+     "nameType": "Personal",
+     "givenName": "Thomas",
+     "familyName": "Esselen",
+     "affiliation": [],
+     "nameIdentifiers": []
+    }
+   ],
+   "publisher": "Humboldt-Universität zu Berlin",
+   "publicationYear": 2008,
+   "types": {
+    "ris": "GEN",
+    "bibtex": "misc",
+    "citeproc": "article",
+    "schemaOrg": "CreativeWork"
+   },
+   "container": {},
+   "version": null,
+   "rightsList": [],
+   "descriptions": [
+    {
+     "description": "Das IPv6-Protokoll ist im Netzwerk der Technischen Universität Kaiserslautern bereits seit dem Jahre 2003 in Verwendung. Das vorliegende Paper stellt dar, inwieweit sich die IPv6-Struktur seither verä",
+     "descriptionType": "Abstract"
+    }
+   ],
+   "citationCount": 0
+  }
+ },
+ "software": {
+  "attributes": {
+   "doi": "10.5281/zenodo.1212538",
+   "titles": [
+    {
+     "title": "Open Science Training Handbook"
+    }
+   ],
+   "creators": [
+    {
+     "name": "GitBook Bot",
+     "affiliation": [
+      "@GitbookIO"
+     ],
+     "nameIdentifiers": []
+    },
+    {
+     "name": "Heller, Lambert",
+     "nameType": "Personal",
+     "givenName": "Lambert",
+     "familyName": "Heller",
+     "affiliation": [
+      "@TIBHannover"
+     ],
+     "nameIdentifiers": []
+    },
+    {
+     "name": "DatawomanHUB",
+     "affiliation": [],
+     "nameIdentifiers": []
+    }
+   ],
+   "publisher": "Zenodo",
+   "publicationYear": 2018,
+   "types": {
+    "ris": "COMP",
+    "bibtex": "misc",
+    "citeproc": "article",
+    "schemaOrg": "SoftwareSourceCode",
+    "resourceTypeGeneral": "Software"
+   },
+   "container": {},
+   "version": "1.1",
+   "rightsList": [
+    {
+     "rights": "Open Access",
+     "rightsUri": "info:eu-repo/semantics/openAccess"
+    }
+   ],
+   "descriptions": [
+    {
+     "description": "Main handbook content divided into chapters.",
+     "descriptionType": "Abstract"
+    }
+   ],
+   "citationCount": 1
+  }
+ }
+}

@@ -10,6 +10,7 @@
  */
 
 import { titleSimilarity } from "./deduplicator";
+import { shareAuthor } from "./match";
 
 /** Strip URL prefixes, the "doi:" scheme and surrounding whitespace. */
 export function normalizeDoi(raw: string | undefined | null): string {
@@ -103,7 +104,7 @@ export function volumeName(volume: unknown): string {
   return ROMAN.indexOf(text) > 0 ? String(ROMAN.indexOf(text)) : text;
 }
 
-const withoutMarkup = (title: string) => title.replace(/<\/?[a-z][^<>]*>/gi, "");
+export const withoutMarkup = (title: string) => title.replace(/<\/?[a-z][^<>]*>/gi, "");
 
 /** Letter for letter the same title, but for case, accents, punctuation and markup */
 export function sameTitle(a: string | undefined, b: string | undefined): boolean {
@@ -111,14 +112,26 @@ export function sameTitle(a: string | undefined, b: string | undefined): boolean
   return !!title && title === normalizeTitle(withoutMarkup(b ?? ""));
 }
 
+/**
+ * One book under one ISBN? Two volumes can carry the number of their set and share most of their title:
+ * only a missing subtitle that names no volume is no difference.
+ */
+export function sameBook(a: string, b: string): boolean {
+  const [short, long] = [a, b].map(t => ` ${normalizeTitle(withoutMarkup(t).replace(/&(amp;)?/g, " and "))} `).sort((x, y) => x.length - y.length);
+  if (!short.trim() || titleConflict(a, b)) return false;
+  // "Post-mortem" and "Postmortem"
+  if (short.replace(/ /g, "") === long.replace(/ /g, "")) return true;
+  return long.includes(short)
+    && !/ (?:\d+|[ivx]+|vol\w*|part\w*|band|tom\w*|book|set|supplement\w*) /.test(long.replace(short, "  ").replace(/ /g, "  "));
+}
+
 /** Records with one DOI: may they still be of different works? A translated title alone does not say so. */
 export function doiRecordsDiffer(a: TitledRecord, b: TitledRecord): boolean {
   const x = withoutMarkup(a.title), y = withoutMarkup(b.title);
   if (titlesAgree(x, y)) return false;
   if (titleConflict(x, y)) return true;
-  const named = !!a.authors?.length && !!b.authors?.length;
   const years = !a.year || !b.year || Math.abs(a.year - b.year) <= 1;
-  return !(named && years && (authorsAgree(a.authors, b.authors) || authorsAgree(b.authors, a.authors)));
+  return !(years && shareAuthor(a.authors ?? [], b.authors ?? []));
 }
 type TitledRecord = { title: string; year?: number; authors?: Array<{ name?: string; lastName?: string }> };
 

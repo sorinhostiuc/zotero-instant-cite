@@ -22,6 +22,7 @@ export function describeError(error: string): string {
   if (status === "429") return "rate limited";
   if (status?.startsWith("5")) return "server error " + status;
   if (status === "404") return "not found (HTTP 404)";
+  if (/skipped after repeated failures/i.test(error)) return "not asked for a moment after repeated failures";
   if (/timed? ?out/i.test(error)) return "timed out";
   if (status === "0" || /network error/i.test(error)) return "no answer";
   if (/parse failed|invalid (?:XML|reply)/i.test(error)) return "broken reply";
@@ -42,6 +43,7 @@ export function describeOutcome(result: {
   lookup?: IdentifierLookup;
   papers: unknown[];
   doiFallback?: boolean;
+  unconfigured?: string[];
 }): string | null {
   if (result.invalid) return `Not a valid ${result.invalid}, nothing was searched`;
   if (result.refused) {
@@ -50,6 +52,9 @@ export function describeOutcome(result: {
   }
   if (result.noSource) return "No source is selected, nothing was searched";
   if (result.onlineOff) return "Nothing found in My Library; every online source is switched off";
+  if (result.unconfigured?.length && result.papers.length === 0) {
+    return `${result.unconfigured.join(", ")} was not searched: it needs a free API token (Instant Cite settings)`;
+  }
   const lookup = result.lookup;
   if (!lookup || (result.papers.length > 0 && !result.doiFallback)) return null;
   if (lookup.failed.length > 0) {

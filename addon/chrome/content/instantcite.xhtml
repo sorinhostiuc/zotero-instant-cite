@@ -1,15 +1,15 @@
 <!DOCTYPE html>
-<html xmlns="http://www.w3.org/1999/xhtml">
+<html xmlns="http://www.w3.org/1999/xhtml" lang="en">
 <head>
   <meta charset="UTF-8" />
   <title>Zotero Instant Cite</title>
   <link rel="stylesheet" href="chrome://instantcite/content/instantcite.css" />
 </head>
 <body>
-  <div class="dialog">
+  <div class="dialog" role="dialog" aria-label="Zotero Instant Cite">
     <div class="dialog-header">
       <div class="dialog-title">Zotero Instant Cite</div>
-      <button class="close-btn" id="close-btn">&#215;</button>
+      <button class="close-btn" id="close-btn" aria-label="Close">&#215;</button>
     </div>
 
     <div class="dialog-body">
@@ -19,11 +19,16 @@
             type="text"
             class="search-input"
             id="search-input"
+            aria-label="Search for a reference"
             placeholder="Enter title, author, DOI, ISBN, PMID, or a web link..."
           />
           <button class="search-btn" id="search-btn">Search</button>
           <button class="advanced-toggle" id="advanced-toggle" aria-expanded="false"
             title="Search by title, author, DOI/ISBN, type and year">Advanced &#9662;</button>
+          <label class="document-chip" id="document-chip" title="Only the works this document cites (Alt+D)" hidden="hidden">
+            <input type="checkbox" id="document-filter" disabled="disabled" />
+            Cited in this document <span id="document-status" role="status"></span>
+          </label>
         </div>
 
         <div class="advanced-panel" id="advanced-panel" style="display:none;">
@@ -88,6 +93,9 @@
           <div class="tab" role="tab" tabindex="-1" aria-selected="false" data-source="BCUB">
             BCUB <span class="badge">0</span>
           </div>
+          <div class="tab" role="tab" tabindex="-1" aria-selected="false" data-source="OpenAIRE">
+            OpenAIRE <span class="badge">0</span>
+          </div>
           <div class="tab-separator" role="presentation"></div>
           <div class="tab" role="tab" tabindex="-1" aria-selected="false" data-source="ECHR">
             ECHR <span class="badge">0</span>
@@ -143,6 +151,14 @@
             <input type="checkbox" id="src-bcub" checked="checked" data-source="BCUB" class="source-checkbox" />
             <label for="src-bcub" class="filter-label">BCU București</label>
           </div>
+          <div class="filter-group checkbox-wrapper">
+            <input type="checkbox" id="src-openaire" checked="checked" data-source="OpenAIRE" class="source-checkbox" />
+            <label for="src-openaire" class="filter-label">OpenAIRE</label>
+          </div>
+          <div class="filter-group checkbox-wrapper">
+            <input type="checkbox" id="src-datacite" checked="checked" data-source="DataCite" class="source-checkbox" />
+            <label for="src-datacite" class="filter-label">DataCite (DOI)</label>
+          </div>
           <div class="filter-separator"></div>
           <div class="filter-group checkbox-wrapper">
             <input type="checkbox" id="src-echr" checked="checked" data-source="ECHR" class="source-checkbox" />
@@ -181,18 +197,18 @@
             <input type="number" id="year-to" class="year-input" placeholder="To" min="1900" />
           </div>
         </div>
+      </div>
 
-        <div class="results-header">
-          <div class="results-count" id="results-count">
-            Search to see results
-          </div>
-          <div class="sort-group">
-            <span class="filter-label">Sort by:</span>
-            <button class="sort-btn active" data-sort="relevance">Relevance</button>
-            <button class="sort-btn" data-sort="citations">Citations</button>
-            <button class="sort-btn" data-sort="date">Date</button>
-            <button class="sort-dir-btn" id="sort-dir-btn" data-dir="desc" title="Descending">&#9660;</button>
-          </div>
+      <div class="results-header">
+        <div class="results-count" id="results-count" role="status">
+          Search to see results
+        </div>
+        <div class="sort-group">
+          <span class="filter-label">Sort by:</span>
+          <button class="sort-btn active" data-sort="relevance">Relevance</button>
+          <button class="sort-btn" data-sort="citations">Citations</button>
+          <button class="sort-btn" data-sort="date">Date</button>
+          <button class="sort-dir-btn" id="sort-dir-btn" data-dir="desc" title="Descending" aria-label="Reverse the sort order">&#9660;</button>
         </div>
       </div>
 
@@ -202,27 +218,32 @@
           <div>Enter a search query to find papers</div>
         </div>
       </div>
+      <div id="bulk-panel" hidden="hidden"></div>
     </div>
 
     <!-- Selected references, with their citation details when a citation is being edited -->
     <div class="citation-details-panel" id="citation-details-panel" style="display:none;">
       <div class="citation-details-header">
         <span class="citation-details-title" id="citation-details-title">Citation Details</span>
-        <span class="citation-details-hint" id="citation-details-hint">Set page numbers, prefix/suffix for each reference</span>
+        <span class="citation-details-hint" id="citation-details-hint">Alt+&#8593;/&#8595; reorders &#183; F2 goes to the page</span>
+        <button class="footer-btn" id="merge-btn" style="display:none;" title="Merge the selected references into one">Merge</button>
       </div>
-      <div class="citation-details-list" id="citation-details-list"></div>
+      <div class="citation-details-list" id="citation-details-list" role="list" aria-label="Selected references"></div>
     </div>
+
+    <div class="visually-hidden" id="announce" aria-live="polite"></div>
 
     <div class="dialog-footer">
       <div class="footer-left">
-        <button class="footer-btn settings-btn" id="settings-btn" title="Settings">&#9881;</button>
+        <button class="footer-btn settings-btn" id="settings-btn" title="Settings" aria-label="Settings">&#9881;</button>
         <button class="footer-btn" id="cancel-btn">Cancel</button>
-        <span class="selection-count" id="selection-count">0 selected</span>
-        <button class="footer-btn" id="merge-btn" style="display:none;" title="Merge the selected references into one">Merge</button>
+        <button class="footer-btn" id="help-btn" title="Keyboard shortcuts (F1)" aria-label="Keyboard shortcuts">?</button>
+        <span class="selection-count" id="selection-count" role="status">0 selected</span>
+        <span class="key-hint" id="key-hint">Enter: search &#183; F1: shortcuts</span>
       </div>
       <div class="footer-right">
         <button class="footer-btn" id="add-library-btn">Add to Library</button>
-        <button class="footer-btn primary" id="add-cite-btn">Add &amp; Cite Selected</button>
+        <button class="footer-btn primary" id="add-cite-btn" aria-keyshortcuts="Shift+Enter Control+Enter">Add &amp; Cite</button>
       </div>
     </div>
   </div>

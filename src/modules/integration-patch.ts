@@ -5,7 +5,7 @@ import { openSearchDialogForCitation, prepareSearchDialogForPendingCitation } fr
 import { dialogWindowLoading } from "./dialog-window-manager";
 import { isInterceptCitations } from "./preferences";
 import { config } from "../../package.json";
-import { extractCitationItemIds, extractDocumentItemIds } from "./utils/document-priority";
+import { closeDocumentContext, documentBeingRead, openDocumentContext } from "./document-context";
 
 type Patch = { addonID: string; owner: any; name: string; wrapper: Function; active: boolean; original: Function };
 let patches: Patch[] = [];
@@ -56,70 +56,6 @@ async function citeAndUpdateDocument(session: any, field: any) {
   return session.updateDocument(0 /* FORCE_CITATIONS_FALSE */, false, false);
 }
 
-/** Set of Zotero item IDs cited in the current Word document */
-let documentItemIds: Set<number> = new Set();
-
-/**
- * Live accessor for the cited-item set. Consumers in other modules must call
- * this rather than importing `documentItemIds` directly: the set is
- * *reassigned* by resetDocumentItemIds, and a captured import binding can go
- * stale depending on how the bundler emits cross-module live bindings.
- */
-export function getDocumentItemIds(): Set<number> {
-  return documentItemIds;
-}
-
-export function resetDocumentItemIds(seed?: Set<number>) {
-  documentItemIds = new Set(seed ?? []);
-}
-
-/** Merge item IDs into the current document set without discarding what's there. */
-export function addDocumentItemIds(ids: Iterable<number>) {
-  for (const id of ids) documentItemIds.add(id);
-}
-
-export async function loadDocumentItemIdsFromCitationIO(
-  io: any,
-  options: { waitForFullScan?: boolean } = {},
-): Promise<Set<number>> {
-  // Synchronous source first: some Zotero builds expose the fully-scanned
-  // citation map directly on the IO (or its session) without a promise. Reading
-  // it here keeps document priority working when the internal promise field
-  // below is absent or renamed — which it is across Zotero versions.
-  const syncMap = io?.citationsByItemID ?? io?.session?.citationsByItemID;
-  if (syncMap) {
-    const syncIds = extractDocumentItemIds(syncMap);
-    if (syncIds.size > 0) {
-      resetDocumentItemIds(syncIds);
-      if (typeof Zotero !== "undefined") {
-        Zotero.log("[InstantCite] Document has " + documentItemIds.size + " cited items (sync)");
-      }
-    }
-  }
-
-  const promise = io?._citationsByItemIDPromise ??
-    io?.allCitedDataLoadedPromise?.then((result: unknown) => Array.isArray(result) ? result[1] : null);
-  if (!promise || typeof promise.then !== "function" || options.waitForFullScan === false) {
-    return documentItemIds;
-  }
-
-  try {
-    const citationsByItemID = await promise;
-    const ids = extractDocumentItemIds(citationsByItemID);
-    // Don't clobber a good synchronous result with an empty async one.
-    if (ids.size > 0) resetDocumentItemIds(ids);
-    if (typeof Zotero !== "undefined") {
-      Zotero.log("[InstantCite] Document has " + documentItemIds.size + " cited items");
-    }
-  } catch (err) {
-    if (typeof Zotero !== "undefined") {
-      Zotero.log("[InstantCite] Failed to load document cited items: " + err);
-    }
-  }
-
-  return documentItemIds;
-}
-
 export function patchCitationDialog() {
   if (patchActive) return;
 
@@ -135,21 +71,21 @@ export function patchCitationDialog() {
     if (isCitationDialog(url, windowType) && isInterceptCitations()) {
       Zotero.log("[InstantCite] Intercepting citation dialog, mode=" + mode);
       try {
-        // Merge the items of the citation being inserted/edited into the set.
-        // Do NOT reset here: the Add Citation command (patchAddCitationAutoEdit)
-        // has already loaded the *whole* document's cited items, and
-        // io.citation.citationItems is only the single citation being touched —
-        // resetting would throw away everything already cited elsewhere.
-        addDocumentItemIds(extractCitationItemIds(io?.citation?.citationItems));
+        // Every citation command comes through here, whichever the word processor sends
+        openDocumentContext(io);
         const loading = dialogWindowLoading();
         if (loading) {
           await loading;
           // Disabled meanwhile: Zotero's own dialog takes the citation
-          if (!patchActive) return original.apply(this, args);
+          if (!patchActive) {
+            closeDocumentContext(io);
+            return original.apply(this, args);
+          }
         }
         return await showInstantCiteForCitation(io);
       } catch (err) {
         Zotero.log("[InstantCite] Error in citation intercept: " + err);
+        closeDocumentContext(io);
         return original.apply(this, args);
       }
     }
@@ -199,29 +135,12 @@ function patchAddCitationAutoEdit() {
           if (!patchActive) return await original.apply(this, args);
         }
         if (prepareSearchDialogForPendingCitation() === "kept") return;
-        // Reset per-document state so the search dialog does not show stale
-        // "already cited" badges left over from a previous document/session.
-        resetDocumentItemIds();
-
         if (typeof this._session?.init !== "function") {
           Zotero.log("[InstantCite] addCitation fallback: session.init not available");
           return await original.apply(this, args);
         }
 
         await this._session.init(false, false);
-
-        // Load the full set of items already cited in this document from the
-        // session. This is authoritative and available synchronously, and it
-        // runs for BOTH a brand-new citation and an edit — previously it only
-        // ran on the edit branch, so a new citation opened with an empty
-        // document tier and already-cited references were never ranked first.
-        try {
-          const citsByItem = this._session.citationsByItemID;
-          if (citsByItem) {
-            resetDocumentItemIds(extractDocumentItemIds(citsByItem));
-            Zotero.log("[InstantCite] Document has " + documentItemIds.size + " cited items");
-          }
-        } catch { /* ignore — session API may vary */ }
 
         let docField = null;
         try {
@@ -264,6 +183,13 @@ export function unpatchCitationDialog() {
   patchActive = false;
 }
 
+/** Hand the citation back to Zotero, which goes on to write in the document at once */
+function handBack(send: () => void) {
+  const reading = documentBeingRead();
+  if (!reading) return send();
+  void reading.then(send).catch(err => Zotero.log("[InstantCite] The citation could not be handed back: " + err));
+}
+
 async function showInstantCiteForCitation(io: any): Promise<void> {
   return new Promise<void>((resolve, reject) => {
     // No time limit: closing the dialog in any way cancels the citation, and a
@@ -273,6 +199,7 @@ async function showInstantCiteForCitation(io: any): Promise<void> {
     const finish = () => {
       if (settled) return;
       settled = true;
+      closeDocumentContext(io);
       resolve();
     };
 
@@ -287,7 +214,7 @@ async function showInstantCiteForCitation(io: any): Promise<void> {
       const before = io.citation.citationItems;
       try {
         io.citation.citationItems = citationItems;
-        if (typeof io.accept === "function") io.accept();
+        if (typeof io.accept === "function") handBack(() => io.accept());
       } catch (err) {
         // Not taken: the citation stays open, for a retry or a cancel
         io.citation.citationItems = before;
@@ -302,7 +229,7 @@ async function showInstantCiteForCitation(io: any): Promise<void> {
         Zotero.log("[InstantCite] cancelCitation called");
         try {
           if (typeof io.cancel === "function") {
-            io.cancel();
+            handBack(() => io.cancel());
           } else {
             // Zotero 7, as its own dialog does: an empty list means "cancelled",
             // and a citation that was already in the document is left as it is

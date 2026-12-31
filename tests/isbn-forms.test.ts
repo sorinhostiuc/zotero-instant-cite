@@ -22,7 +22,7 @@ beforeEach(() => {
   }
   (globalThis as any).Zotero = {
     log: () => {}, Search, Libraries: { userLibraryID: 1, getAll: () => [{ libraryID: 1, libraryType: "user" }] },
-    Items: { get: (ids: number[]) => items.filter(i => ids.includes(i.id)), getAsync: async (ids: number[]) => items.filter(i => ids.includes(i.id)) },
+    Items: { get: (ids: number[]) => items.filter(i => ids.includes(i.id)), getAsync: async (ids: number[]) => items.filter(i => ids.includes(i.id)), loadDataTypes: async () => {} },
     ItemTypes: { getName: (t: string) => t }, CreatorTypes: { getID: () => 1 },
     Utilities: { Internal: { hyphenateISBN: (n: string) => HYPHENS[n] ?? "" } },
   };

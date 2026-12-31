@@ -1,0 +1,2284 @@
+{
+ "article": {
+  "id": "doi_dedup___::0cacc6a04f1a8e2601992ad60290c562",
+  "type": "publication",
+  "mainTitle": "More than 75 percent decline over 27 years in total flying insect biomass in protected areas",
+  "publicationDate": "2017-10-18",
+  "publisher": "Public Library of Science (PLoS)",
+  "authors": [
+   {
+    "id": null,
+    "fullName": "Caspar A. Hallmann",
+    "name": "Caspar A.",
+    "surname": "Hallmann",
+    "rank": 1,
+    "pid": {
+     "id": {
+      "scheme": "orcid_pending",
+      "value": "0000-0002-4630-0522"
+     },
+     "provenance": null
+    }
+   },
+   {
+    "id": "orcid_______::5826bec0715f5e3928f060f03a7a90ce",
+    "fullName": "Martin Sorg",
+    "name": "Martin",
+    "surname": "Sorg",
+    "rank": 2,
+    "pid": {
+     "id": {
+      "scheme": "orcid",
+      "value": "0000-0001-6406-2778"
+     },
+     "provenance": null
+    }
+   },
+   {
+    "id": "orcid_______::b2b1df6c3f3f82c938bf835aa2da484f",
+    "fullName": "Eelke Jongejans",
+    "name": "Eelke",
+    "surname": "Jongejans",
+    "rank": 3,
+    "pid": {
+     "id": {
+      "scheme": "orcid",
+      "value": "0000-0003-1148-7419"
+     },
+     "provenance": null
+    }
+   }
+  ],
+  "container": {
+   "name": "PLOS ONE",
+   "issnPrinted": null,
+   "issnOnline": "1932-6203",
+   "issnLinking": null,
+   "ep": null,
+   "iss": null,
+   "sp": "e0185809",
+   "vol": "12",
+   "edition": null,
+   "conferencePlace": null,
+   "conferenceDate": null
+  },
+  "instances": [
+   {
+    "pids": [
+     {
+      "scheme": "doi",
+      "value": "10.1371/journal.pone.0185809"
+     }
+    ],
+    "accessRight": {
+     "code": "c_abf2",
+     "label": "OPEN",
+     "scheme": "http://vocabularies.coar-repositories.org/documentation/access_rights/",
+     "openAccessRoute": "gold"
+    },
+    "type": "Article",
+    "urls": [
+     "https://doi.org/10.1371/journal.pone.0185809"
+    ],
+    "publicationDate": "2017-10-18",
+    "refereed": "peerReviewed",
+    "hostedBy": {
+     "key": "doajarticles::830e55b42c4aaa815c19cfa4f2e5855e",
+     "value": "PLoS ONE"
+    }
+   },
+   {
+    "pids": [
+     {
+      "scheme": "doi",
+      "value": "10.1371/journal.pone.0185809"
+     }
+    ],
+    "accessRight": {
+     "code": "c_abf2",
+     "label": "OPEN",
+     "scheme": "http://vocabularies.coar-repositories.org/documentation/access_rights/",
+     "openAccessRoute": "gold"
+    },
+    "type": "Article",
+    "urls": [
+     "https://journals.plos.org/plosone/article/file?id=10.1371/journal.pone.0185809&type=printable"
+    ],
+    "refereed": "nonPeerReviewed",
+    "hostedBy": {
+     "key": "doajarticles::830e55b42c4aaa815c19cfa4f2e5855e",
+     "value": "PLoS ONE"
+    }
+   },
+   {
+    "pids": [
+     {
+      "scheme": "pmid",
+      "value": "29045418"
+     },
+     {
+      "scheme": "pmc",
+      "value": "PMC5646769"
+     }
+    ],
+    "alternateIdentifiers": [
+     {
+      "scheme": "doi",
+      "value": "10.1371/journal.pone.0185809"
+     }
+    ],
+    "accessRight": {
+     "code": "c_abf2",
+     "label": "OPEN",
+     "scheme": "http://vocabularies.coar-repositories.org/documentation/access_rights/",
+     "openAccessRoute": "gold"
+    },
+    "type": "Article",
+    "urls": [
+     "https://pubmed.ncbi.nlm.nih.gov/29045418"
+    ],
+    "publicationDate": "2017-10-30",
+    "refereed": "nonPeerReviewed",
+    "hostedBy": {
+     "key": "doajarticles::830e55b42c4aaa815c19cfa4f2e5855e",
+     "value": "PLoS ONE"
+    }
+   },
+   {
+    "alternateIdentifiers": [
+     {
+      "scheme": "doi",
+      "value": "10.1371/journal.pone.0185809"
+     }
+    ],
+    "accessRight": {
+     "code": "c_abf2",
+     "label": "OPEN",
+     "scheme": "http://vocabularies.coar-repositories.org/documentation/access_rights/",
+     "openAccessRoute": null
+    },
+    "type": "Article",
+    "urls": [
+     "http://dx.doi.org/10.1371/journal.pone.0185809"
+    ],
+    "publicationDate": "2017-10-18",
+    "refereed": "nonPeerReviewed",
+    "hostedBy": {
+     "key": "opendoar____::eda80a3d5b344bc40f3bc04f65b7a357",
+     "value": "PubMed Central"
+    }
+   },
+   {
+    "alternateIdentifiers": [
+     {
+      "scheme": "doi",
+      "value": "10.1371/journal.pone.0185809"
+     }
+    ],
+    "accessRight": {
+     "code": "c_abf2",
+     "label": "OPEN",
+     "scheme": "http://vocabularies.coar-repositories.org/documentation/access_rights/",
+     "openAccessRoute": null
+    },
+    "type": "Article",
+    "publicationDate": "2017-10-18",
+    "refereed": "nonPeerReviewed",
+    "hostedBy": {
+     "key": "openaire____::0a836ef43dcb67bb7cbd4dd509b11b73",
+     "value": "CORE (RIOXX-UK Aggregator)"
+    }
+   },
+   {
+    "alternateIdentifiers": [
+     {
+      "scheme": "doi",
+      "value": "10.1371/journal.pone.0185809"
+     }
+    ],
+    "accessRight": {
+     "code": "c_abf2",
+     "label": "OPEN",
+     "scheme": "http://vocabularies.coar-repositories.org/documentation/access_rights/",
+     "openAccessRoute": "gold"
+    },
+    "type": "Article",
+    "urls": [
+     "https://doaj.org/article/5ef230114fe1411c851485bec7fe2f1a"
+    ],
+    "publicationDate": "2017-01-01",
+    "refereed": "peerReviewed",
+    "hostedBy": {
+     "key": "doajarticles::830e55b42c4aaa815c19cfa4f2e5855e",
+     "value": "PLoS ONE"
+    }
+   },
+   {
+    "pids": [
+     {
+      "scheme": "handle",
+      "value": "https://repository.ubn.ru.nl/handle/2066/179056"
+     }
+    ],
+    "alternateIdentifiers": [
+     {
+      "scheme": "doi",
+      "value": "10.1371/journal.pone.0185809"
+     }
+    ],
+    "type": "Article",
+    "urls": [
+     "https://hdl.handle.net/https://repository.ubn.ru.nl/handle/2066/179056",
+     "https://doi.org/10.1371/journal.pone.0185809"
+    ],
+    "publicationDate": "2017-01-01",
+    "refereed": "nonPeerReviewed",
+    "hostedBy": {
+     "key": "eurocrisdris::c49e0fe4b9ba7b7fab717d1f0f0a674d",
+     "value": "METIS Research Information System"
+    }
+   },
+   {
+    "alternateIdentifiers": [
+     {
+      "scheme": "mag_id",
+      "value": "2766208183"
+     },
+     {
+      "scheme": "doi",
+      "value": "10.1371/journal.pone.0185809"
+     }
+    ],
+    "type": "Article",
+    "urls": [
+     "https://dx.doi.org/10.1371/journal.pone.0185809"
+    ],
+    "refereed": "nonPeerReviewed",
+    "hostedBy": {
+     "key": "openaire____::55045bd2a65019fd8e6741a755395c8c",
+     "value": "Unknown Repository"
+    }
+   },
+   {
+    "pids": [
+     {
+      "scheme": "handle",
+      "value": "2066/179056"
+     }
+    ],
+    "alternateIdentifiers": [
+     {
+      "scheme": "doi",
+      "value": "10.1371/journal.pone.0185809"
+     }
+    ],
+    "accessRight": {
+     "code": "c_abf2",
+     "label": "OPEN",
+     "scheme": "http://vocabularies.coar-repositories.org/documentation/access_rights/",
+     "openAccessRoute": null
+    },
+    "type": "Article",
+    "urls": [
+     "https://repository.ubn.ru.nl//bitstream/handle/2066/179056/179056.pdf",
+     "https://hdl.handle.net/2066/179056"
+    ],
+    "publicationDate": "2017-01-01",
+    "refereed": "nonPeerReviewed",
+    "hostedBy": {
+     "key": "opendoar____::7bccfde7714a1ebadf06c5f4cea752c1",
+     "value": "Radboud Repository"
+    }
+   }
+  ],
+  "pids": [
+   {
+    "scheme": "doi",
+    "value": "10.1371/journal.pone.0185809"
+   },
+   {
+    "scheme": "pmid",
+    "value": "29045418"
+   },
+   {
+    "scheme": "pmc",
+    "value": "PMC5646769"
+   },
+   {
+    "scheme": "handle",
+    "value": "https://repository.ubn.ru.nl/handle/2066/179056"
+   },
+   {
+    "scheme": "handle",
+    "value": "2066/179056"
+   }
+  ],
+  "descriptions": [
+   "Global declines in insects have sparked wide interest among scientists, politicians, and the general public. Loss of insect diversity and abundance is expected to provoke cascading effects on food web"
+  ],
+  "version": null,
+  "programmingLanguage": null,
+  "indicators": {
+   "citationImpact": {
+    "citationCount": 3100.0,
+    "influence": 1.1470903e-07,
+    "popularity": 1.5358924e-06,
+    "impulse": 819.0,
+    "citationClass": "C1",
+    "influenceClass": "C2",
+    "impulseClass": "C1",
+    "popularityClass": "C1"
+   }
+  },
+  "bestAccessRight": {
+   "code": "c_abf2",
+   "label": "OPEN",
+   "scheme": "http://vocabularies.coar-repositories.org/documentation/access_rights/"
+  }
+ },
+ "manyVersions": {
+  "id": "doi_dedup___::2f32aa8ab1deddd588efbc49c4291cd5",
+  "type": "publication",
+  "mainTitle": "The FAIR Guiding Principles for scientific data management and stewardship",
+  "publicationDate": "2016-03-15",
+  "publisher": "Springer Science and Business Media LLC",
+  "authors": [
+   {
+    "id": "orcid_______::db6528fe1001445dbf3f576281040fcd",
+    "fullName": "Wilkinson, Mark D.",
+    "name": "Mark D.",
+    "surname": "Wilkinson",
+    "rank": 1,
+    "pid": {
+     "id": {
+      "scheme": "orcid",
+      "value": "0000-0001-6960-357x"
+     },
+     "provenance": null
+    }
+   },
+   {
+    "id": "orcid_______::6b8dda6b0cb9b9ceff1f3feae37ea146",
+    "fullName": "Dumontier, Michel",
+    "name": "Michel",
+    "surname": "Dumontier",
+    "rank": 2,
+    "pid": {
+     "id": {
+      "scheme": "orcid",
+      "value": "0000-0003-4727-9435"
+     },
+     "provenance": null
+    }
+   },
+   {
+    "id": "orcid_______::6f90cde829fe360867582f35b8f6433f",
+    "fullName": "Aalbersberg, IJsbrand Jan",
+    "name": "Ijsbrand Jan",
+    "surname": "Aalbersberg",
+    "rank": 3,
+    "pid": {
+     "id": {
+      "scheme": "orcid",
+      "value": "0000-0002-0209-4480"
+     },
+     "provenance": null
+    }
+   }
+  ],
+  "container": {
+   "name": "Scientific Data",
+   "issnPrinted": null,
+   "issnOnline": "2052-4463",
+   "issnLinking": null,
+   "ep": null,
+   "iss": null,
+   "sp": null,
+   "vol": "3",
+   "edition": null,
+   "conferencePlace": null,
+   "conferenceDate": null
+  },
+  "instances": [
+   {
+    "pids": [
+     {
+      "scheme": "doi",
+      "value": "10.1038/sdata.2016.18"
+     }
+    ],
+    "accessRight": {
+     "code": "c_abf2",
+     "label": "OPEN",
+     "scheme": "http://vocabularies.coar-repositories.org/documentation/access_rights/",
+     "openAccessRoute": "hybrid"
+    },
+    "type": "Article",
+    "urls": [
+     "https://doi.org/10.1038/sdata.2016.18"
+    ],
+    "publicationDate": "2016-03-15",
+    "refereed": "peerReviewed",
+    "hostedBy": {
+     "key": "openaire____::55045bd2a65019fd8e6741a755395c8c",
+     "value": "Unknown Repository"
+    }
+   },
+   {
+    "pids": [
+     {
+      "scheme": "doi",
+      "value": "10.1038/sdata.2016.18"
+     }
+    ],
+    "accessRight": {
+     "code": "c_abf2",
+     "label": "OPEN",
+     "scheme": "http://vocabularies.coar-repositories.org/documentation/access_rights/",
+     "openAccessRoute": "gold"
+    },
+    "type": "Article",
+    "urls": [
+     "https://www.nature.com/articles/sdata201618.pdf"
+    ],
+    "refereed": "nonPeerReviewed",
+    "hostedBy": {
+     "key": "openaire____::55045bd2a65019fd8e6741a755395c8c",
+     "value": "Unknown Repository"
+    }
+   },
+   {
+    "pids": [
+     {
+      "scheme": "doi",
+      "value": "10.5281/zenodo.19671457"
+     }
+    ],
+    "type": "Article",
+    "urls": [
+     "https://dx.doi.org/10.5281/zenodo.19671457"
+    ],
+    "publicationDate": "2016-01-01",
+    "refereed": "nonPeerReviewed",
+    "hostedBy": {
+     "key": "opendoar____::358aee4cc897452c00244351e4d91f69",
+     "value": "ZENODO"
+    }
+   },
+   {
+    "pids": [
+     {
+      "scheme": "doi",
+      "value": "10.5281/zenodo.19671458"
+     }
+    ],
+    "type": "Article",
+    "urls": [
+     "https://dx.doi.org/10.5281/zenodo.19671458"
+    ],
+    "publicationDate": "2016-01-01",
+    "refereed": "nonPeerReviewed",
+    "hostedBy": {
+     "key": "opendoar____::358aee4cc897452c00244351e4d91f69",
+     "value": "ZENODO"
+    }
+   },
+   {
+    "pids": [
+     {
+      "scheme": "doi",
+      "value": "10.5281/zenodo.19671458"
+     }
+    ],
+    "alternateIdentifiers": [
+     {
+      "scheme": "urn",
+      "value": "urn:lsid:zotero.org:groups:5435545:items:9KEN9E4N"
+     },
+     {
+      "scheme": "oai",
+      "value": "oai:zenodo.org:19671458"
+     },
+     {
+      "scheme": "doi",
+      "value": "10.1038/sdata.2016.18"
+     }
+    ],
+    "accessRight": {
+     "code": "c_16ec",
+     "label": "RESTRICTED",
+     "scheme": "http://vocabularies.coar-repositories.org/documentation/access_rights/",
+     "openAccessRoute": null
+    },
+    "type": "Article",
+    "urls": [
+     "https://zenodo.org/records/19671458",
+     "http://dx.doi.org/10.5281/zenodo.19671458"
+    ],
+    "publicationDate": "2016-01-01",
+    "refereed": "nonPeerReviewed",
+    "hostedBy": {
+     "key": "opendoar____::358aee4cc897452c00244351e4d91f69",
+     "value": "ZENODO"
+    }
+   },
+   {
+    "pids": [
+     {
+      "scheme": "doi",
+      "value": "10.5451/unibas-ep53563"
+     }
+    ],
+    "type": "Other literature type",
+    "urls": [
+     "https://dx.doi.org/10.5451/unibas-ep53563"
+    ],
+    "publicationDate": "2016-01-01",
+    "refereed": "nonPeerReviewed",
+    "hostedBy": {
+     "key": "openaire____::55045bd2a65019fd8e6741a755395c8c",
+     "value": "Unknown Repository"
+    }
+   },
+   {
+    "pids": [
+     {
+      "scheme": "doi",
+      "value": "10.5281/zenodo.18179115"
+     }
+    ],
+    "type": "Article",
+    "urls": [
+     "https://dx.doi.org/10.5281/zenodo.18179115"
+    ],
+    "publicationDate": "2016-01-01",
+    "refereed": "nonPeerReviewed",
+    "hostedBy": {
+     "key": "opendoar____::358aee4cc897452c00244351e4d91f69",
+     "value": "ZENODO"
+    }
+   },
+   {
+    "pids": [
+     {
+      "scheme": "doi",
+      "value": "10.5281/zenodo.18179116"
+     }
+    ],
+    "type": "Article",
+    "urls": [
+     "https://dx.doi.org/10.5281/zenodo.18179116"
+    ],
+    "publicationDate": "2016-01-01",
+    "refereed": "nonPeerReviewed",
+    "hostedBy": {
+     "key": "opendoar____::358aee4cc897452c00244351e4d91f69",
+     "value": "ZENODO"
+    }
+   },
+   {
+    "pids": [
+     {
+      "scheme": "doi",
+      "value": "10.5281/zenodo.18179116"
+     }
+    ],
+    "alternateIdentifiers": [
+     {
+      "scheme": "urn",
+      "value": "urn:lsid:zotero.org:groups:2352922:items:JGXQE2R6"
+     },
+     {
+      "scheme": "oai",
+      "value": "oai:zenodo.org:18179116"
+     },
+     {
+      "scheme": "doi",
+      "value": "10.1038/sdata.2016.18"
+     }
+    ],
+    "accessRight": {
+     "code": "c_16ec",
+     "label": "RESTRICTED",
+     "scheme": "http://vocabularies.coar-repositories.org/documentation/access_rights/",
+     "openAccessRoute": null
+    },
+    "type": "Article",
+    "urls": [
+     "https://zenodo.org/records/18179116",
+     "http://dx.doi.org/10.5281/zenodo.18179116"
+    ],
+    "publicationDate": "2016-01-01",
+    "refereed": "nonPeerReviewed",
+    "hostedBy": {
+     "key": "opendoar____::358aee4cc897452c00244351e4d91f69",
+     "value": "ZENODO"
+    }
+   },
+   {
+    "pids": [
+     {
+      "scheme": "pmid",
+      "value": "26978244"
+     },
+     {
+      "scheme": "pmc",
+      "value": "PMC4792175"
+     }
+    ],
+    "alternateIdentifiers": [
+     {
+      "scheme": "doi",
+      "value": "10.1038/sdata.2016.18"
+     }
+    ],
+    "type": "Article",
+    "urls": [
+     "https://pubmed.ncbi.nlm.nih.gov/26978244"
+    ],
+    "publicationDate": "2016-09-06",
+    "refereed": "nonPeerReviewed",
+    "hostedBy": {
+     "key": "openaire____::55045bd2a65019fd8e6741a755395c8c",
+     "value": "Unknown Repository"
+    }
+   },
+   {
+    "alternateIdentifiers": [
+     {
+      "scheme": "doi",
+      "value": "10.1038/sdata.2016.18"
+     }
+    ],
+    "accessRight": {
+     "code": "c_abf2",
+     "label": "OPEN",
+     "scheme": "http://vocabularies.coar-repositories.org/documentation/access_rights/",
+     "openAccessRoute": null
+    },
+    "type": "Article",
+    "urls": [
+     "http://dx.doi.org/10.1038/sdata.2016.18"
+    ],
+    "publicationDate": "2016-03-15",
+    "refereed": "nonPeerReviewed",
+    "hostedBy": {
+     "key": "opendoar____::eda80a3d5b344bc40f3bc04f65b7a357",
+     "value": "PubMed Central"
+    }
+   },
+   {
+    "accessRight": {
+     "code": "c_abf2",
+     "label": "OPEN",
+     "scheme": "http://vocabularies.coar-repositories.org/documentation/access_rights/",
+     "openAccessRoute": null
+    },
+    "type": "Article",
+    "urls": [
+     "https://oa.upm.es/45762/"
+    ],
+    "publicationDate": "2016-01-01",
+    "refereed": "nonPeerReviewed",
+    "hostedBy": {
+     "key": "openaire____::4cb2a3eb94033446c37331f60fad0847",
+     "value": "Recolector de Ciencia Abierta, RECOLECTA"
+    }
+   },
+   {
+    "alternateIdentifiers": [
+     {
+      "scheme": "doi",
+      "value": "10.1038/sdata.2016.18"
+     }
+    ],
+    "accessRight": {
+     "code": "c_abf2",
+     "label": "OPEN",
+     "scheme": "http://vocabularies.coar-repositories.org/documentation/access_rights/",
+     "openAccessRoute": null
+    },
+    "type": "Other literature type",
+    "urls": [
+     "https://doi.org/10.1038/sdata.2016.18",
+     "https://research.manchester.ac.uk/en/publications/0d9b27a0-63a6-4fb9-a035-4f74bbf37a40"
+    ],
+    "publicationDate": "2016-03-15",
+    "refereed": "nonPeerReviewed",
+    "hostedBy": {
+     "key": "openaire____::55045bd2a65019fd8e6741a755395c8c",
+     "value": "Unknown Repository"
+    }
+   },
+   {
+    "alternateIdentifiers": [
+     {
+      "scheme": "doi",
+      "value": "10.1038/sdata.2016.18"
+     }
+    ],
+    "accessRight": {
+     "code": "c_abf2",
+     "label": "OPEN",
+     "scheme": "http://vocabularies.coar-repositories.org/documentation/access_rights/",
+     "openAccessRoute": null
+    },
+    "type": "Other literature type",
+    "urls": [
+     "https://doi.org/10.1038/sdata.2016.18",
+     "https://pure.eur.nl/en/publications/d7a52dee-b3d5-4a3d-91d8-13ad1ae837a9"
+    ],
+    "publicationDate": "2016-03-15",
+    "refereed": "nonPeerReviewed",
+    "hostedBy": {
+     "key": "openaire____::55045bd2a65019fd8e6741a755395c8c",
+     "value": "Unknown Repository"
+    }
+   }
+  ],
+  "pids": [
+   {
+    "scheme": "doi",
+    "value": "10.1038/sdata.2016.18"
+   },
+   {
+    "scheme": "doi",
+    "value": "10.5281/zenodo.19671457"
+   },
+   {
+    "scheme": "doi",
+    "value": "10.5281/zenodo.19671458"
+   },
+   {
+    "scheme": "doi",
+    "value": "10.5451/unibas-ep53563"
+   },
+   {
+    "scheme": "doi",
+    "value": "10.5281/zenodo.18179115"
+   },
+   {
+    "scheme": "doi",
+    "value": "10.5281/zenodo.18179116"
+   },
+   {
+    "scheme": "pmid",
+    "value": "26978244"
+   },
+   {
+    "scheme": "pmc",
+    "value": "PMC4792175"
+   }
+  ],
+  "descriptions": [
+   "<jats:title>Abstract</jats:title>                   <jats:p>There is an urgent need to improve the infrastructure supporting the reuse of scholarly data. A diverse set of stakeholders—representing aca"
+  ],
+  "version": null,
+  "programmingLanguage": null,
+  "indicators": {
+   "citationImpact": {
+    "citationCount": 15689.0,
+    "influence": 1.0489774e-06,
+    "popularity": 9.083156e-06,
+    "impulse": 1416.0,
+    "citationClass": "C1",
+    "influenceClass": "C1",
+    "impulseClass": "C1",
+    "popularityClass": "C1"
+   },
+   "usageCounts": {
+    "downloads": 119,
+    "views": 292
+   }
+  },
+  "bestAccessRight": {
+   "code": "c_abf2",
+   "label": "OPEN",
+   "scheme": "http://vocabularies.coar-repositories.org/documentation/access_rights/"
+  }
+ },
+ "datasetVersions": {
+  "id": "doi_dedup___::9c7130e6d261ec0722a3365c5a889915",
+  "type": "dataset",
+  "mainTitle": "OpenAIRE Graph Dataset",
+  "publicationDate": "2024-07-26",
+  "publisher": "OpenAIRE",
+  "authors": [
+   {
+    "id": "orcid_______::9caf6084c49220d309b7cdf46c61c2e3",
+    "fullName": "Manghi, Paolo",
+    "name": "Paolo",
+    "surname": "Manghi",
+    "rank": 1,
+    "pid": {
+     "id": {
+      "scheme": "orcid",
+      "value": "0000-0001-7291-3210"
+     },
+     "provenance": null
+    }
+   },
+   {
+    "id": "orcid_______::ca05345b3e888abcea8ff29d405d9273",
+    "fullName": "Atzori, Claudio",
+    "name": "Claudio",
+    "surname": "Atzori",
+    "rank": 2,
+    "pid": {
+     "id": {
+      "scheme": "orcid",
+      "value": "0000-0001-9613-6639"
+     },
+     "provenance": null
+    }
+   },
+   {
+    "id": null,
+    "fullName": "Bardi, Alessia",
+    "name": "Alessia",
+    "surname": "Bardi",
+    "rank": 3,
+    "pid": {
+     "id": {
+      "scheme": "orcid_pending",
+      "value": "0000-0002-1112-1292"
+     },
+     "provenance": null
+    }
+   }
+  ],
+  "container": null,
+  "instances": [
+   {
+    "pids": [
+     {
+      "scheme": "doi",
+      "value": "10.5281/zenodo.20428976"
+     }
+    ],
+    "type": "Dataset",
+    "urls": [
+     "https://dx.doi.org/10.5281/zenodo.20428976"
+    ],
+    "publicationDate": "2026-06-08",
+    "refereed": "nonPeerReviewed",
+    "hostedBy": {
+     "key": "opendoar____::358aee4cc897452c00244351e4d91f69",
+     "value": "ZENODO"
+    }
+   },
+   {
+    "pids": [
+     {
+      "scheme": "doi",
+      "value": "10.5281/zenodo.20428976"
+     }
+    ],
+    "alternateIdentifiers": [
+     {
+      "scheme": "oai",
+      "value": "oai:zenodo.org:20428976"
+     }
+    ],
+    "accessRight": {
+     "code": "c_abf2",
+     "label": "OPEN",
+     "scheme": "http://vocabularies.coar-repositories.org/documentation/access_rights/",
+     "openAccessRoute": null
+    },
+    "type": "Dataset",
+    "urls": [
+     "http://dx.doi.org/10.5281/zenodo.20428976",
+     "https://zenodo.org/records/20428976"
+    ],
+    "publicationDate": "2026-06-08",
+    "refereed": "nonPeerReviewed",
+    "hostedBy": {
+     "key": "opendoar____::358aee4cc897452c00244351e4d91f69",
+     "value": "ZENODO"
+    }
+   },
+   {
+    "pids": [
+     {
+      "scheme": "doi",
+      "value": "10.5281/zenodo.14582029"
+     }
+    ],
+    "type": "Dataset",
+    "urls": [
+     "https://dx.doi.org/10.5281/zenodo.14582029"
+    ],
+    "publicationDate": "2025-01-07",
+    "refereed": "nonPeerReviewed",
+    "hostedBy": {
+     "key": "opendoar____::358aee4cc897452c00244351e4d91f69",
+     "value": "ZENODO"
+    }
+   },
+   {
+    "pids": [
+     {
+      "scheme": "doi",
+      "value": "10.5281/zenodo.14582029"
+     }
+    ],
+    "alternateIdentifiers": [
+     {
+      "scheme": "oai",
+      "value": "oai:zenodo.org:14582029"
+     }
+    ],
+    "accessRight": {
+     "code": "c_abf2",
+     "label": "OPEN",
+     "scheme": "http://vocabularies.coar-repositories.org/documentation/access_rights/",
+     "openAccessRoute": null
+    },
+    "type": "Dataset",
+    "urls": [
+     "http://dx.doi.org/10.5281/zenodo.14582029",
+     "https://zenodo.org/records/14582029"
+    ],
+    "publicationDate": "2025-01-07",
+    "refereed": "nonPeerReviewed",
+    "hostedBy": {
+     "key": "opendoar____::358aee4cc897452c00244351e4d91f69",
+     "value": "ZENODO"
+    }
+   },
+   {
+    "pids": [
+     {
+      "scheme": "doi",
+      "value": "10.5281/zenodo.14851262"
+     }
+    ],
+    "type": "Dataset",
+    "urls": [
+     "https://dx.doi.org/10.5281/zenodo.14851262"
+    ],
+    "publicationDate": "2025-02-11",
+    "refereed": "nonPeerReviewed",
+    "hostedBy": {
+     "key": "opendoar____::358aee4cc897452c00244351e4d91f69",
+     "value": "ZENODO"
+    }
+   },
+   {
+    "pids": [
+     {
+      "scheme": "doi",
+      "value": "10.5281/zenodo.14851262"
+     }
+    ],
+    "alternateIdentifiers": [
+     {
+      "scheme": "oai",
+      "value": "oai:zenodo.org:14851262"
+     }
+    ],
+    "accessRight": {
+     "code": "c_abf2",
+     "label": "OPEN",
+     "scheme": "http://vocabularies.coar-repositories.org/documentation/access_rights/",
+     "openAccessRoute": null
+    },
+    "type": "Dataset",
+    "urls": [
+     "http://dx.doi.org/10.5281/zenodo.14851262",
+     "https://zenodo.org/records/14851262"
+    ],
+    "publicationDate": "2025-02-11",
+    "refereed": "nonPeerReviewed",
+    "hostedBy": {
+     "key": "opendoar____::358aee4cc897452c00244351e4d91f69",
+     "value": "ZENODO"
+    }
+   },
+   {
+    "pids": [
+     {
+      "scheme": "doi",
+      "value": "10.5281/zenodo.17098012"
+     }
+    ],
+    "type": "Dataset",
+    "urls": [
+     "https://dx.doi.org/10.5281/zenodo.17098012"
+    ],
+    "publicationDate": "2025-09-12",
+    "refereed": "nonPeerReviewed",
+    "hostedBy": {
+     "key": "opendoar____::358aee4cc897452c00244351e4d91f69",
+     "value": "ZENODO"
+    }
+   },
+   {
+    "pids": [
+     {
+      "scheme": "doi",
+      "value": "10.5281/zenodo.17098012"
+     }
+    ],
+    "alternateIdentifiers": [
+     {
+      "scheme": "oai",
+      "value": "oai:zenodo.org:17098012"
+     }
+    ],
+    "accessRight": {
+     "code": "c_abf2",
+     "label": "OPEN",
+     "scheme": "http://vocabularies.coar-repositories.org/documentation/access_rights/",
+     "openAccessRoute": null
+    },
+    "type": "Dataset",
+    "urls": [
+     "https://zenodo.org/records/17098012",
+     "http://dx.doi.org/10.5281/zenodo.17098012"
+    ],
+    "publicationDate": "2025-09-12",
+    "refereed": "nonPeerReviewed",
+    "hostedBy": {
+     "key": "opendoar____::358aee4cc897452c00244351e4d91f69",
+     "value": "ZENODO"
+    }
+   },
+   {
+    "pids": [
+     {
+      "scheme": "doi",
+      "value": "10.5281/zenodo.17725827"
+     }
+    ],
+    "type": "Dataset",
+    "urls": [
+     "https://dx.doi.org/10.5281/zenodo.17725827"
+    ],
+    "publicationDate": "2025-12-01",
+    "refereed": "nonPeerReviewed",
+    "hostedBy": {
+     "key": "opendoar____::358aee4cc897452c00244351e4d91f69",
+     "value": "ZENODO"
+    }
+   },
+   {
+    "pids": [
+     {
+      "scheme": "doi",
+      "value": "10.5281/zenodo.17725827"
+     }
+    ],
+    "alternateIdentifiers": [
+     {
+      "scheme": "oai",
+      "value": "oai:zenodo.org:17725827"
+     }
+    ],
+    "accessRight": {
+     "code": "c_abf2",
+     "label": "OPEN",
+     "scheme": "http://vocabularies.coar-repositories.org/documentation/access_rights/",
+     "openAccessRoute": null
+    },
+    "type": "Dataset",
+    "urls": [
+     "https://zenodo.org/records/17725827",
+     "http://dx.doi.org/10.5281/zenodo.17725827"
+    ],
+    "publicationDate": "2025-12-01",
+    "refereed": "nonPeerReviewed",
+    "hostedBy": {
+     "key": "opendoar____::358aee4cc897452c00244351e4d91f69",
+     "value": "ZENODO"
+    }
+   },
+   {
+    "pids": [
+     {
+      "scheme": "doi",
+      "value": "10.5281/zenodo.3516917"
+     }
+    ],
+    "type": "Dataset",
+    "urls": [
+     "https://dx.doi.org/10.5281/zenodo.3516917"
+    ],
+    "publicationDate": "2026-11-05",
+    "refereed": "nonPeerReviewed",
+    "hostedBy": {
+     "key": "opendoar____::358aee4cc897452c00244351e4d91f69",
+     "value": "ZENODO"
+    }
+   },
+   {
+    "pids": [
+     {
+      "scheme": "doi",
+      "value": "10.5281/zenodo.12819872"
+     }
+    ],
+    "type": "Dataset",
+    "urls": [
+     "https://dx.doi.org/10.5281/zenodo.12819872"
+    ],
+    "publicationDate": "2024-07-26",
+    "refereed": "nonPeerReviewed",
+    "hostedBy": {
+     "key": "opendoar____::358aee4cc897452c00244351e4d91f69",
+     "value": "ZENODO"
+    }
+   },
+   {
+    "pids": [
+     {
+      "scheme": "doi",
+      "value": "10.5281/zenodo.12819872"
+     }
+    ],
+    "alternateIdentifiers": [
+     {
+      "scheme": "oai",
+      "value": "oai:zenodo.org:12819872"
+     }
+    ],
+    "accessRight": {
+     "code": "c_abf2",
+     "label": "OPEN",
+     "scheme": "http://vocabularies.coar-repositories.org/documentation/access_rights/",
+     "openAccessRoute": null
+    },
+    "type": "Dataset",
+    "urls": [
+     "https://zenodo.org/records/12819872",
+     "http://dx.doi.org/10.5281/zenodo.12819872"
+    ],
+    "publicationDate": "2024-07-26",
+    "refereed": "nonPeerReviewed",
+    "hostedBy": {
+     "key": "opendoar____::358aee4cc897452c00244351e4d91f69",
+     "value": "ZENODO"
+    }
+   },
+   {
+    "pids": [
+     {
+      "scheme": "doi",
+      "value": "10.5281/zenodo.23496168"
+     }
+    ],
+    "type": "Dataset",
+    "urls": [
+     "https://dx.doi.org/10.5281/zenodo.23496168"
+    ],
+    "publicationDate": "2026-11-05",
+    "refereed": "nonPeerReviewed",
+    "hostedBy": {
+     "key": "opendoar____::358aee4cc897452c00244351e4d91f69",
+     "value": "ZENODO"
+    }
+   }
+  ],
+  "pids": [
+   {
+    "scheme": "doi",
+    "value": "10.5281/zenodo.20428976"
+   },
+   {
+    "scheme": "doi",
+    "value": "10.5281/zenodo.14582029"
+   },
+   {
+    "scheme": "doi",
+    "value": "10.5281/zenodo.14851262"
+   },
+   {
+    "scheme": "doi",
+    "value": "10.5281/zenodo.17098012"
+   },
+   {
+    "scheme": "doi",
+    "value": "10.5281/zenodo.17725827"
+   },
+   {
+    "scheme": "doi",
+    "value": "10.5281/zenodo.3516917"
+   },
+   {
+    "scheme": "doi",
+    "value": "10.5281/zenodo.12819872"
+   },
+   {
+    "scheme": "doi",
+    "value": "10.5281/zenodo.23496168"
+   }
+  ],
+  "descriptions": [
+   "The OpenAIRE Graph is exported as several files, so you can download the parts you are interested into.  publication_[part].tar: metadata records about research literature (includes types of publicati"
+  ],
+  "version": "11.1.1",
+  "programmingLanguage": null,
+  "indicators": {
+   "citationImpact": {
+    "citationCount": 4.0,
+    "influence": 2.2771072e-09,
+    "popularity": 4.2856585e-09,
+    "impulse": 4.0,
+    "citationClass": "C5",
+    "influenceClass": "C5",
+    "impulseClass": "C4",
+    "popularityClass": "C4"
+   }
+  },
+  "bestAccessRight": {
+   "code": "c_abf2",
+   "label": "OPEN",
+   "scheme": "http://vocabularies.coar-repositories.org/documentation/access_rights/"
+  }
+ },
+ "masterThesis": {
+  "id": "doi_________::42166ef96985f72cb5561d7e946dc946",
+  "type": "publication",
+  "mainTitle": "Frictionless expectations: when bioethics travels to Serbia",
+  "publicationDate": "2011-01-01",
+  "publisher": null,
+  "authors": [
+   {
+    "id": null,
+    "fullName": "Lassiter, Dragana",
+    "name": null,
+    "surname": null,
+    "rank": 1,
+    "pid": null
+   }
+  ],
+  "container": null,
+  "instances": [
+   {
+    "pids": [
+     {
+      "scheme": "doi",
+      "value": "10.17615/2znq-pq17"
+     }
+    ],
+    "type": "Master thesis",
+    "urls": [
+     "https://dx.doi.org/10.17615/2znq-pq17"
+    ],
+    "publicationDate": "2011-01-01",
+    "refereed": "nonPeerReviewed",
+    "hostedBy": {
+     "key": "fairsharing_::ef0d17b3bdb4ee2aa741ba28c7255c53",
+     "value": "UNC Dataverse"
+    }
+   }
+  ],
+  "pids": [
+   {
+    "scheme": "doi",
+    "value": "10.17615/2znq-pq17"
+   }
+  ],
+  "descriptions": [
+   "Over the last seven years, the European Union (EU) has promoted the institutionalization of bioethics in Serbia as part of EU citizenship. This paper looks at what it is about bioethics that makes it "
+  ],
+  "version": null,
+  "programmingLanguage": null,
+  "indicators": {
+   "citationImpact": {
+    "citationCount": 0.0,
+    "influence": 2.1220412e-09,
+    "popularity": 3.8685602e-10,
+    "impulse": 0.0,
+    "citationClass": "C5",
+    "influenceClass": "C5",
+    "impulseClass": "C5",
+    "popularityClass": "C5"
+   }
+  },
+  "bestAccessRight": null
+ },
+ "software": {
+  "id": "doi_dedup___::e7387b53651257f009f3572fb0a4b7b8",
+  "type": "software",
+  "mainTitle": "jmiba/zotero-redisearch-rag: 0.8.0",
+  "publicationDate": "2026-01-22",
+  "publisher": "Zenodo",
+  "authors": [
+   {
+    "id": null,
+    "fullName": "Jens Mittelbach",
+    "name": null,
+    "surname": "Jens Mittelbach",
+    "rank": 1,
+    "pid": null
+   }
+  ],
+  "container": null,
+  "instances": [
+   {
+    "pids": [
+     {
+      "scheme": "doi",
+      "value": "10.5281/zenodo.18703218"
+     }
+    ],
+    "type": "Software",
+    "urls": [
+     "https://dx.doi.org/10.5281/zenodo.18703218"
+    ],
+    "publicationDate": "2026-02-19",
+    "refereed": "nonPeerReviewed",
+    "hostedBy": {
+     "key": "opendoar____::358aee4cc897452c00244351e4d91f69",
+     "value": "ZENODO"
+    }
+   },
+   {
+    "pids": [
+     {
+      "scheme": "doi",
+      "value": "10.5281/zenodo.18703218"
+     }
+    ],
+    "alternateIdentifiers": [
+     {
+      "scheme": "oai",
+      "value": "oai:zenodo.org:18703218"
+     }
+    ],
+    "accessRight": {
+     "code": "c_abf2",
+     "label": "OPEN",
+     "scheme": "http://vocabularies.coar-repositories.org/documentation/access_rights/",
+     "openAccessRoute": null
+    },
+    "type": "Software",
+    "urls": [
+     "https://zenodo.org/records/18703218",
+     "http://dx.doi.org/10.5281/zenodo.18703218"
+    ],
+    "publicationDate": "2026-02-19",
+    "refereed": "nonPeerReviewed",
+    "hostedBy": {
+     "key": "opendoar____::358aee4cc897452c00244351e4d91f69",
+     "value": "ZENODO"
+    }
+   },
+   {
+    "pids": [
+     {
+      "scheme": "doi",
+      "value": "10.5281/zenodo.18730805"
+     }
+    ],
+    "type": "Software",
+    "urls": [
+     "https://dx.doi.org/10.5281/zenodo.18730805"
+    ],
+    "publicationDate": "2026-02-22",
+    "refereed": "nonPeerReviewed",
+    "hostedBy": {
+     "key": "opendoar____::358aee4cc897452c00244351e4d91f69",
+     "value": "ZENODO"
+    }
+   },
+   {
+    "pids": [
+     {
+      "scheme": "doi",
+      "value": "10.5281/zenodo.18730805"
+     }
+    ],
+    "alternateIdentifiers": [
+     {
+      "scheme": "oai",
+      "value": "oai:zenodo.org:18730805"
+     }
+    ],
+    "accessRight": {
+     "code": "c_abf2",
+     "label": "OPEN",
+     "scheme": "http://vocabularies.coar-repositories.org/documentation/access_rights/",
+     "openAccessRoute": null
+    },
+    "type": "Software",
+    "urls": [
+     "http://dx.doi.org/10.5281/zenodo.18730805",
+     "https://zenodo.org/records/18730805"
+    ],
+    "publicationDate": "2026-02-22",
+    "refereed": "nonPeerReviewed",
+    "hostedBy": {
+     "key": "opendoar____::358aee4cc897452c00244351e4d91f69",
+     "value": "ZENODO"
+    }
+   },
+   {
+    "pids": [
+     {
+      "scheme": "doi",
+      "value": "10.5281/zenodo.18703494"
+     }
+    ],
+    "type": "Software",
+    "urls": [
+     "https://dx.doi.org/10.5281/zenodo.18703494"
+    ],
+    "publicationDate": "2026-02-19",
+    "refereed": "nonPeerReviewed",
+    "hostedBy": {
+     "key": "opendoar____::358aee4cc897452c00244351e4d91f69",
+     "value": "ZENODO"
+    }
+   },
+   {
+    "pids": [
+     {
+      "scheme": "doi",
+      "value": "10.5281/zenodo.18703494"
+     }
+    ],
+    "alternateIdentifiers": [
+     {
+      "scheme": "oai",
+      "value": "oai:zenodo.org:18703494"
+     }
+    ],
+    "accessRight": {
+     "code": "c_abf2",
+     "label": "OPEN",
+     "scheme": "http://vocabularies.coar-repositories.org/documentation/access_rights/",
+     "openAccessRoute": null
+    },
+    "type": "Software",
+    "urls": [
+     "http://dx.doi.org/10.5281/zenodo.18703494",
+     "https://zenodo.org/records/18703494"
+    ],
+    "publicationDate": "2026-02-19",
+    "refereed": "nonPeerReviewed",
+    "hostedBy": {
+     "key": "opendoar____::358aee4cc897452c00244351e4d91f69",
+     "value": "ZENODO"
+    }
+   },
+   {
+    "pids": [
+     {
+      "scheme": "doi",
+      "value": "10.5281/zenodo.21957678"
+     }
+    ],
+    "type": "Software",
+    "urls": [
+     "https://dx.doi.org/10.5281/zenodo.21957678"
+    ],
+    "publicationDate": "2026-08-15",
+    "refereed": "nonPeerReviewed",
+    "hostedBy": {
+     "key": "opendoar____::358aee4cc897452c00244351e4d91f69",
+     "value": "ZENODO"
+    }
+   },
+   {
+    "pids": [
+     {
+      "scheme": "doi",
+      "value": "10.5281/zenodo.21957678"
+     }
+    ],
+    "alternateIdentifiers": [
+     {
+      "scheme": "oai",
+      "value": "oai:zenodo.org:21957678"
+     }
+    ],
+    "accessRight": {
+     "code": "c_abf2",
+     "label": "OPEN",
+     "scheme": "http://vocabularies.coar-repositories.org/documentation/access_rights/",
+     "openAccessRoute": null
+    },
+    "type": "Software",
+    "urls": [
+     "https://zenodo.org/records/21957678",
+     "http://dx.doi.org/10.5281/zenodo.21957678"
+    ],
+    "publicationDate": "2026-08-15",
+    "refereed": "nonPeerReviewed",
+    "hostedBy": {
+     "key": "opendoar____::358aee4cc897452c00244351e4d91f69",
+     "value": "ZENODO"
+    }
+   },
+   {
+    "pids": [
+     {
+      "scheme": "doi",
+      "value": "10.5281/zenodo.18649876"
+     }
+    ],
+    "type": "Software",
+    "urls": [
+     "https://dx.doi.org/10.5281/zenodo.18649876"
+    ],
+    "publicationDate": "2026-02-15",
+    "refereed": "nonPeerReviewed",
+    "hostedBy": {
+     "key": "opendoar____::358aee4cc897452c00244351e4d91f69",
+     "value": "ZENODO"
+    }
+   },
+   {
+    "pids": [
+     {
+      "scheme": "doi",
+      "value": "10.5281/zenodo.18649876"
+     }
+    ],
+    "alternateIdentifiers": [
+     {
+      "scheme": "oai",
+      "value": "oai:zenodo.org:18649876"
+     }
+    ],
+    "accessRight": {
+     "code": "c_abf2",
+     "label": "OPEN",
+     "scheme": "http://vocabularies.coar-repositories.org/documentation/access_rights/",
+     "openAccessRoute": null
+    },
+    "type": "Software",
+    "urls": [
+     "http://dx.doi.org/10.5281/zenodo.18649876",
+     "https://zenodo.org/records/18649876"
+    ],
+    "publicationDate": "2026-02-15",
+    "refereed": "nonPeerReviewed",
+    "hostedBy": {
+     "key": "opendoar____::358aee4cc897452c00244351e4d91f69",
+     "value": "ZENODO"
+    }
+   },
+   {
+    "pids": [
+     {
+      "scheme": "doi",
+      "value": "10.5281/zenodo.20355790"
+     }
+    ],
+    "type": "Software",
+    "urls": [
+     "https://dx.doi.org/10.5281/zenodo.20355790"
+    ],
+    "publicationDate": "2026-05-23",
+    "refereed": "nonPeerReviewed",
+    "hostedBy": {
+     "key": "opendoar____::358aee4cc897452c00244351e4d91f69",
+     "value": "ZENODO"
+    }
+   },
+   {
+    "pids": [
+     {
+      "scheme": "doi",
+      "value": "10.5281/zenodo.20355790"
+     }
+    ],
+    "alternateIdentifiers": [
+     {
+      "scheme": "oai",
+      "value": "oai:zenodo.org:20355790"
+     }
+    ],
+    "accessRight": {
+     "code": "c_abf2",
+     "label": "OPEN",
+     "scheme": "http://vocabularies.coar-repositories.org/documentation/access_rights/",
+     "openAccessRoute": null
+    },
+    "type": "Software",
+    "urls": [
+     "https://zenodo.org/records/20355790",
+     "http://dx.doi.org/10.5281/zenodo.20355790"
+    ],
+    "publicationDate": "2026-05-23",
+    "refereed": "nonPeerReviewed",
+    "hostedBy": {
+     "key": "opendoar____::358aee4cc897452c00244351e4d91f69",
+     "value": "ZENODO"
+    }
+   },
+   {
+    "pids": [
+     {
+      "scheme": "doi",
+      "value": "10.5281/zenodo.18485614"
+     }
+    ],
+    "type": "Software",
+    "urls": [
+     "https://dx.doi.org/10.5281/zenodo.18485614"
+    ],
+    "publicationDate": "2026-02-04",
+    "refereed": "nonPeerReviewed",
+    "hostedBy": {
+     "key": "opendoar____::358aee4cc897452c00244351e4d91f69",
+     "value": "ZENODO"
+    }
+   },
+   {
+    "pids": [
+     {
+      "scheme": "doi",
+      "value": "10.5281/zenodo.18485614"
+     }
+    ],
+    "alternateIdentifiers": [
+     {
+      "scheme": "oai",
+      "value": "oai:zenodo.org:18485614"
+     }
+    ],
+    "accessRight": {
+     "code": "c_abf2",
+     "label": "OPEN",
+     "scheme": "http://vocabularies.coar-repositories.org/documentation/access_rights/",
+     "openAccessRoute": null
+    },
+    "type": "Software",
+    "urls": [
+     "https://zenodo.org/records/18485614",
+     "http://dx.doi.org/10.5281/zenodo.18485614"
+    ],
+    "publicationDate": "2026-02-04",
+    "refereed": "nonPeerReviewed",
+    "hostedBy": {
+     "key": "opendoar____::358aee4cc897452c00244351e4d91f69",
+     "value": "ZENODO"
+    }
+   }
+  ],
+  "pids": [
+   {
+    "scheme": "doi",
+    "value": "10.5281/zenodo.18703218"
+   },
+   {
+    "scheme": "doi",
+    "value": "10.5281/zenodo.18730805"
+   },
+   {
+    "scheme": "doi",
+    "value": "10.5281/zenodo.18703494"
+   },
+   {
+    "scheme": "doi",
+    "value": "10.5281/zenodo.21957678"
+   },
+   {
+    "scheme": "doi",
+    "value": "10.5281/zenodo.18649876"
+   },
+   {
+    "scheme": "doi",
+    "value": "10.5281/zenodo.20355790"
+   },
+   {
+    "scheme": "doi",
+    "value": "10.5281/zenodo.18485614"
+   },
+   {
+    "scheme": "doi",
+    "value": "10.5281/zenodo.18768515"
+   }
+  ],
+  "descriptions": [
+   "New in 0.8.0 (Minor Release)    Add optional agentic retrieval mode with a lightweight planner step before answer generation.  Add agentic retrieval actions:   keep current context,  run an expansion "
+  ],
+  "version": null,
+  "programmingLanguage": null,
+  "indicators": {
+   "citationImpact": {
+    "citationCount": 0.0,
+    "influence": 2.1220412e-09,
+    "popularity": 2.478865e-09,
+    "impulse": 0.0,
+    "citationClass": "C5",
+    "influenceClass": "C5",
+    "impulseClass": "C5",
+    "popularityClass": "C5"
+   }
+  },
+  "bestAccessRight": {
+   "code": "c_abf2",
+   "label": "OPEN",
+   "scheme": "http://vocabularies.coar-repositories.org/documentation/access_rights/"
+  }
+ },
+ "report": {
+  "id": "doi_________::c3433b045c9f91f69858db300142b7b1",
+  "type": "publication",
+  "mainTitle": "COVID-19: U.S. Impact on Antimicrobial Resistance, Special Report 2022",
+  "publicationDate": "2022-06-14",
+  "publisher": "National Center for Emerging and Zoonotic Infectious Diseases",
+  "authors": [],
+  "container": null,
+  "instances": [
+   {
+    "pids": [
+     {
+      "scheme": "doi",
+      "value": "10.15620/cdc:117915"
+     }
+    ],
+    "type": "Report",
+    "urls": [
+     "https://doi.org/10.15620/cdc:117915"
+    ],
+    "publicationDate": "2022-06-14",
+    "refereed": "nonPeerReviewed",
+    "hostedBy": {
+     "key": "openaire____::55045bd2a65019fd8e6741a755395c8c",
+     "value": "Unknown Repository"
+    }
+   }
+  ],
+  "pids": [
+   {
+    "scheme": "doi",
+    "value": "10.15620/cdc:117915"
+   }
+  ],
+  "descriptions": [
+   "<jats:p>CDC’s COVID-19: U.S. Impact on Antimicrobial Resistance, Special Report 2022, provides a snapshot of how the COVID-19 pandemic impacted antimicrobial resistance in the United States. Data have"
+  ],
+  "version": null,
+  "programmingLanguage": null,
+  "indicators": {
+   "citationImpact": {
+    "citationCount": 64.0,
+    "influence": 7.603139e-09,
+    "popularity": 4.359904e-08,
+    "impulse": 53.0,
+    "citationClass": "C4",
+    "influenceClass": "C4",
+    "impulseClass": "C3",
+    "popularityClass": "C3"
+   }
+  },
+  "bestAccessRight": null
+ },
+ "ssrnPreprint": {
+  "id": "doi_dedup___::877eaeb5cca5114ac817f31fcdae28cf",
+  "type": "publication",
+  "mainTitle": "The Future and Evolution of COVID-19 Worldwide",
+  "publicationDate": "2020-01-01",
+  "publisher": "Elsevier BV",
+  "authors": [
+   {
+    "id": null,
+    "fullName": "Estrada, Mario Arturo Ruiz",
+    "name": "Mario Arturo Ruiz",
+    "surname": "Estrada",
+    "rank": 1,
+    "pid": null
+   }
+  ],
+  "container": {
+   "name": "SSRN Electronic Journal",
+   "issnPrinted": null,
+   "issnOnline": "1556-5068",
+   "issnLinking": null,
+   "ep": null,
+   "iss": null,
+   "sp": null,
+   "vol": null,
+   "edition": null,
+   "conferencePlace": null,
+   "conferenceDate": null
+  },
+  "instances": [
+   {
+    "pids": [
+     {
+      "scheme": "doi",
+      "value": "10.2139/ssrn.3692226"
+     }
+    ],
+    "type": "Article",
+    "urls": [
+     "https://doi.org/10.2139/ssrn.3692226"
+    ],
+    "publicationDate": "2020-01-01",
+    "refereed": "peerReviewed",
+    "hostedBy": {
+     "key": "issn__online::40ce99e275066b606ac04ff2dc8de65a",
+     "value": "SSRN Electronic Journal"
+    }
+   },
+   {
+    "pids": [
+     {
+      "scheme": "doi",
+      "value": "10.13140/rg.2.2.25852.77442"
+     }
+    ],
+    "type": "Preprint",
+    "urls": [
+     "https://dx.doi.org/10.13140/rg.2.2.25852.77442"
+    ],
+    "publicationDate": "2020-01-01",
+    "refereed": "nonPeerReviewed",
+    "hostedBy": {
+     "key": "re3data_____::9ff95da0ece8dc87bcc2b5cf5b1f350b",
+     "value": "ResearchGate Data"
+    }
+   },
+   {
+    "alternateIdentifiers": [
+     {
+      "scheme": "mag_id",
+      "value": "3116256073"
+     },
+     {
+      "scheme": "doi",
+      "value": "10.2139/ssrn.3692226"
+     }
+    ],
+    "type": "Other literature type",
+    "urls": [
+     "https://dx.doi.org/10.2139/ssrn.3692226"
+    ],
+    "refereed": "nonPeerReviewed",
+    "hostedBy": {
+     "key": "openaire____::55045bd2a65019fd8e6741a755395c8c",
+     "value": "Unknown Repository"
+    }
+   }
+  ],
+  "pids": [
+   {
+    "scheme": "doi",
+    "value": "10.2139/ssrn.3692226"
+   },
+   {
+    "scheme": "doi",
+    "value": "10.13140/rg.2.2.25852.77442"
+   }
+  ],
+  "descriptions": [
+   "This research exposes a new view about the future of COVID-19 evolution and transformation(s) from a holistic approach. We renamed to COVID-19 in the year 2020 as the COVID-20. We are interested in ev"
+  ],
+  "version": null,
+  "programmingLanguage": null,
+  "indicators": {
+   "citationImpact": {
+    "citationCount": 0.0,
+    "influence": 2.1220412e-09,
+    "popularity": 1.0590705e-09,
+    "impulse": 0.0,
+    "citationClass": "C5",
+    "influenceClass": "C5",
+    "impulseClass": "C5",
+    "popularityClass": "C5"
+   }
+  },
+  "bestAccessRight": null
+ },
+ "chapter": {
+  "id": "doi_dedup___::74f36085dccd1190d837655495a125e6",
+  "type": "publication",
+  "mainTitle": "What Is Bioethics?",
+  "publicationDate": "2018-12-13",
+  "publisher": "Oxford University PressOxford",
+  "authors": [
+   {
+    "id": null,
+    "fullName": "John McMillan",
+    "name": "John",
+    "surname": "McMillan",
+    "rank": 1,
+    "pid": null
+   }
+  ],
+  "container": null,
+  "instances": [
+   {
+    "pids": [
+     {
+      "scheme": "doi",
+      "value": "10.1093/oso/9780199603756.003.0002"
+     }
+    ],
+    "type": "Part of book or chapter of book",
+    "urls": [
+     "https://doi.org/10.1093/oso/9780199603756.003.0002"
+    ],
+    "publicationDate": "2018-12-13",
+    "refereed": "peerReviewed",
+    "hostedBy": {
+     "key": "openaire____::55045bd2a65019fd8e6741a755395c8c",
+     "value": "Unknown Repository"
+    }
+   }
+  ],
+  "pids": [
+   {
+    "scheme": "doi",
+    "value": "10.1093/oso/9780199603756.003.0002"
+   }
+  ],
+  "descriptions": [
+   "<jats:title>Abstract</jats:title>                <jats:p>Bioethics is an interdisciplinary inquiry into ethical issues in the life sciences and biomedicine. The extent to which medical ethics should b"
+  ],
+  "version": null,
+  "programmingLanguage": null,
+  "indicators": {
+   "citationImpact": {
+    "citationCount": 0.0,
+    "influence": 2.1220412e-09,
+    "popularity": 8.1782653e-10,
+    "impulse": 0.0,
+    "citationClass": "C5",
+    "influenceClass": "C5",
+    "impulseClass": "C5",
+    "popularityClass": "C5"
+   }
+  },
+  "bestAccessRight": null
+ },
+ "conference": {
+  "id": "doi_dedup___::6c49dd9cb33368f57832c88df7599ba8",
+  "type": "publication",
+  "mainTitle": "Explainable machine learning for motor fault diagnosis",
+  "publicationDate": "2023-05-22",
+  "publisher": "IEEE",
+  "authors": [
+   {
+    "id": null,
+    "fullName": "Yuming Wang",
+    "name": null,
+    "surname": null,
+    "rank": 1,
+    "pid": null
+   },
+   {
+    "id": null,
+    "fullName": "Peng Wang 0019",
+    "name": null,
+    "surname": null,
+    "rank": 2,
+    "pid": {
+     "id": {
+      "scheme": "orcid_pending",
+      "value": "0000-0003-3098-009x"
+     },
+     "provenance": null
+    }
+   }
+  ],
+  "container": {
+   "name": "2023 IEEE International Instrumentation and Measurement Technology Conference (I2MTC)",
+   "issnPrinted": null,
+   "issnOnline": null,
+   "issnLinking": null,
+   "ep": "6",
+   "iss": null,
+   "sp": "1",
+   "vol": null,
+   "edition": null,
+   "conferencePlace": null,
+   "conferenceDate": null
+  },
+  "instances": [
+   {
+    "pids": [
+     {
+      "scheme": "doi",
+      "value": "10.1109/i2mtc53148.2023.10175895"
+     }
+    ],
+    "accessRight": {
+     "code": "c_14cb",
+     "label": "CLOSED",
+     "scheme": "http://vocabularies.coar-repositories.org/documentation/access_rights/",
+     "openAccessRoute": null
+    },
+    "type": "Article",
+    "urls": [
+     "https://doi.org/10.1109/i2mtc53148.2023.10175895"
+    ],
+    "publicationDate": "2023-05-22",
+    "refereed": "peerReviewed",
+    "hostedBy": {
+     "key": "openaire____::55045bd2a65019fd8e6741a755395c8c",
+     "value": "Unknown Repository"
+    }
+   },
+   {
+    "alternateIdentifiers": [
+     {
+      "scheme": "doi",
+      "value": "10.1109/i2mtc53148.2023.10175895"
+     }
+    ],
+    "type": "Conference object",
+    "urls": [
+     "https://doi.org/10.1109/I2MTC53148.2023.10175895",
+     "https://dblp.org/rec/conf/i2mtc/WangW23.html"
+    ],
+    "refereed": "nonPeerReviewed",
+    "hostedBy": {
+     "key": "openaire____::d8b68cc0a53121f6f896883a7d60c1db",
+     "value": "DBLP"
+    }
+   }
+  ],
+  "pids": [
+   {
+    "scheme": "doi",
+    "value": "10.1109/i2mtc53148.2023.10175895"
+   }
+  ],
+  "descriptions": [],
+  "version": null,
+  "programmingLanguage": null,
+  "indicators": {
+   "citationImpact": {
+    "citationCount": 7.0,
+    "influence": 2.3599638e-09,
+    "popularity": 6.1673147e-09,
+    "impulse": 7.0,
+    "citationClass": "C5",
+    "influenceClass": "C5",
+    "impulseClass": "C4",
+    "popularityClass": "C4"
+   }
+  },
+  "bestAccessRight": {
+   "code": "c_14cb",
+   "label": "CLOSED",
+   "scheme": "http://vocabularies.coar-repositories.org/documentation/access_rights/"
+  }
+ },
+ "articleNoVenue": {
+  "id": "od______4168::1ae8f301c738ab556d203d09a01d8cc0",
+  "type": "publication",
+  "mainTitle": "Condiția înțelegerii în consimțământul informat",
+  "publicationDate": "2021-01-01",
+  "publisher": null,
+  "authors": [
+   {
+    "id": null,
+    "fullName": "Socaciu, E.",
+    "name": "E.",
+    "surname": "Socaciu",
+    "rank": 1,
+    "pid": null
+   }
+  ],
+  "container": null,
+  "instances": [
+   {
+    "accessRight": {
+     "code": "c_abf2",
+     "label": "OPEN",
+     "scheme": "http://vocabularies.coar-repositories.org/documentation/access_rights/",
+     "openAccessRoute": null
+    },
+    "type": "Article",
+    "urls": [
+     "https://ibn.idsi.md/vizualizare_articol/154824"
+    ],
+    "publicationDate": "2021-01-01",
+    "refereed": "nonPeerReviewed",
+    "hostedBy": {
+     "key": "opendoar____::e46bc064f8e92ac2c404b9871b2a4ef2",
+     "value": "Instrumentul Bibliometric Național (IBN)"
+    }
+   }
+  ],
+  "pids": [],
+  "descriptions": [],
+  "version": null,
+  "programmingLanguage": null,
+  "indicators": {
+   "citationImpact": {
+    "citationCount": 0.0,
+    "influence": 2.1220412e-09,
+    "popularity": 1.2119217e-09,
+    "impulse": 0.0,
+    "citationClass": "C5",
+    "influenceClass": "C5",
+    "impulseClass": "C5",
+    "popularityClass": "C5"
+   }
+  },
+  "bestAccessRight": {
+   "code": "c_abf2",
+   "label": "OPEN",
+   "scheme": "http://vocabularies.coar-repositories.org/documentation/access_rights/"
+  }
+ },
+ "annotationRecord": {
+  "id": "doi_dedup___::e4fa1f23871e531fdd27d32438fb4307",
+  "type": "other",
+  "mainTitle": "The FAIR Guiding Principles for scientific data management and stewardship.",
+  "publicationDate": "2016-01-01",
+  "publisher": null,
+  "authors": [
+   {
+    "id": null,
+    "fullName": "Wilkinson, Mark D.",
+    "name": "Mark D.",
+    "surname": "Wilkinson",
+    "rank": 1,
+    "pid": null
+   },
+   {
+    "id": null,
+    "fullName": "Dumontier, Michel",
+    "name": "Michel",
+    "surname": "Dumontier",
+    "rank": 2,
+    "pid": null
+   },
+   {
+    "id": null,
+    "fullName": "Aalbersberg, IJsbrand Jan",
+    "name": "Ijsbrand Jan",
+    "surname": "Aalbersberg",
+    "rank": 3,
+    "pid": null
+   }
+  ],
+  "container": null,
+  "instances": [
+   {
+    "pids": [
+     {
+      "scheme": "doi",
+      "value": "10.25607/obp-800"
+     }
+    ],
+    "accessRight": {
+     "code": "c_abf2",
+     "label": "OPEN",
+     "scheme": "http://vocabularies.coar-repositories.org/documentation/access_rights/",
+     "openAccessRoute": null
+    },
+    "type": "Other ORP type",
+    "urls": [
+     "https://dx.doi.org/10.25607/obp-800"
+    ],
+    "publicationDate": "2016-01-01",
+    "refereed": "nonPeerReviewed",
+    "hostedBy": {
+     "key": "openaire____::55045bd2a65019fd8e6741a755395c8c",
+     "value": "Unknown Repository"
+    }
+   },
+   {
+    "alternateIdentifiers": [
+     {
+      "scheme": "pmid",
+      "value": "26978244"
+     },
+     {
+      "scheme": "doi",
+      "value": "10.1038/sdata.2016.18"
+     }
+    ],
+    "accessRight": {
+     "code": "c_abf2",
+     "label": "OPEN",
+     "scheme": "http://vocabularies.coar-repositories.org/documentation/access_rights/",
+     "openAccessRoute": null
+    },
+    "type": "Annotation",
+    "urls": [
+     "https://doi.org/10.1038/sdata.2016.18",
+     "https://pure.manchester.ac.uk/ws/files/57031836/sdata201618.pdf",
+     "https://research.manchester.ac.uk/en/publications/0d9b27a0-63a6-4fb9-a035-4f74bbf37a40",
+     "https://www.scopus.com/pages/publications/84962269370"
+    ],
+    "publicationDate": "2016-01-01",
+    "refereed": "nonPeerReviewed",
+    "hostedBy": {
+     "key": "opendoar____::b994697479c5716eda77e8e9713e5f0f",
+     "value": "The University of Manchester - Institutional Repository"
+    }
+   },
+   {
+    "pids": [
+     {
+      "scheme": "handle",
+      "value": "11329/1290"
+     }
+    ],
+    "alternateIdentifiers": [
+     {
+      "scheme": "doi",
+      "value": "10.25607/obp-800"
+     },
+     {
+      "scheme": "doi",
+      "value": "10.1038/sdata.2016.18"
+     }
+    ],
+    "accessRight": {
+     "code": "c_abf2",
+     "label": "OPEN",
+     "scheme": "http://vocabularies.coar-repositories.org/documentation/access_rights/",
+     "openAccessRoute": null
+    },
+    "type": "UNKNOWN",
+    "urls": [
+     "http://hdl.handle.net/11329/1290",
+     "http://dx.doi.org/10.25607/OBP-800"
+    ],
+    "publicationDate": "2020-04-22",
+    "refereed": "peerReviewed",
+    "hostedBy": {
+     "key": "opendoar____::e1b90346c92331860b1391257a106bb1",
+     "value": "OceanBestPractices : repository of ocean community practices for ocean research, observation and data/information management."
+    }
+   }
+  ],
+  "pids": [
+   {
+    "scheme": "doi",
+    "value": "10.25607/obp-800"
+   },
+   {
+    "scheme": "handle",
+    "value": "11329/1290"
+   }
+  ],
+  "descriptions": [
+   "There is an urgent need to improve the infrastructure supporting the reuse of scholarly data. A diverseset of stakeholders—representing academia, industry, funding agencies, and scholarly publishers—h"
+  ],
+  "version": null,
+  "programmingLanguage": null,
+  "indicators": {
+   "citationImpact": {
+    "citationCount": 0.0,
+    "influence": 2.1220412e-09,
+    "popularity": 6.4264744e-10,
+    "impulse": 0.0,
+    "citationClass": "C5",
+    "influenceClass": "C5",
+    "impulseClass": "C5",
+    "popularityClass": "C5"
+   }
+  },
+  "bestAccessRight": {
+   "code": "c_abf2",
+   "label": "OPEN",
+   "scheme": "http://vocabularies.coar-repositories.org/documentation/access_rights/"
+  }
+ }
+}

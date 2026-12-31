@@ -1,0 +1,1760 @@
+[
+ {
+  "name": "bare",
+  "text": "10.1038/s41586-020-2649-2",
+  "ids": [
+   "DOI:10.1038/s41586-020-2649-2"
+  ]
+ },
+ {
+  "name": "https",
+  "text": "https://doi.org/10.1038/s41586-020-2649-2",
+  "ids": [
+   "DOI:10.1038/s41586-020-2649-2"
+  ]
+ },
+ {
+  "name": "http dx",
+  "text": "http://dx.doi.org/10.1038/s41586-020-2649-2",
+  "ids": [
+   "DOI:10.1038/s41586-020-2649-2"
+  ]
+ },
+ {
+  "name": "no scheme",
+  "text": "doi.org/10.1038/s41586-020-2649-2",
+  "ids": [
+   "DOI:10.1038/s41586-020-2649-2"
+  ]
+ },
+ {
+  "name": "dx no scheme",
+  "text": "dx.doi.org/10.1038/s41586-020-2649-2",
+  "ids": [
+   "DOI:10.1038/s41586-020-2649-2"
+  ]
+ },
+ {
+  "name": "www",
+  "text": "https://www.doi.org/10.1038/s41586-020-2649-2",
+  "ids": [
+   "DOI:10.1038/s41586-020-2649-2"
+  ]
+ },
+ {
+  "name": "doi colon",
+  "text": "doi:10.1136/bmj.n71",
+  "ids": [
+   "DOI:10.1136/bmj.n71"
+  ]
+ },
+ {
+  "name": "DOI colon space",
+  "text": "DOI: 10.1136/bmj.n71",
+  "ids": [
+   "DOI:10.1136/bmj.n71"
+  ]
+ },
+ {
+  "name": "DOI space",
+  "text": "DOI 10.1136/bmj.n71",
+  "ids": [
+   "DOI:10.1136/bmj.n71"
+  ]
+ },
+ {
+  "name": "doi glued label",
+  "text": "DOI10.1136/bmj.n71",
+  "ids": [
+   "DOI:10.1136/bmj.n71"
+  ]
+ },
+ {
+  "name": "doi newline",
+  "text": "DOI:\n10.1136/bmj.n71",
+  "ids": [
+   "DOI:10.1136/bmj.n71"
+  ]
+ },
+ {
+  "name": "uppercase url",
+  "text": "HTTPS://DOI.ORG/10.1136/bmj.n71",
+  "ids": [
+   "DOI:10.1136/bmj.n71"
+  ]
+ },
+ {
+  "name": "sentence period",
+  "text": "See 10.1136/bmj.n71.",
+  "ids": [
+   "DOI:10.1136/bmj.n71"
+  ],
+  "alt": [
+   "10.1136/bmj.n71."
+  ]
+ },
+ {
+  "name": "comma",
+  "text": "See 10.1136/bmj.n71, which",
+  "ids": [
+   "DOI:10.1136/bmj.n71"
+  ]
+ },
+ {
+  "name": "semicolon",
+  "text": "See 10.1136/bmj.n71;",
+  "ids": [
+   "DOI:10.1136/bmj.n71"
+  ]
+ },
+ {
+  "name": "colon tail",
+  "text": "See 10.1136/bmj.n71: the statement",
+  "ids": [
+   "DOI:10.1136/bmj.n71"
+  ]
+ },
+ {
+  "name": "parens",
+  "text": "(see 10.1136/bmj.n71)",
+  "ids": [
+   "DOI:10.1136/bmj.n71"
+  ]
+ },
+ {
+  "name": "parens dot",
+  "text": "(doi:10.1136/bmj.n71).",
+  "ids": [
+   "DOI:10.1136/bmj.n71"
+  ]
+ },
+ {
+  "name": "brackets",
+  "text": "[10.1136/bmj.n71]",
+  "ids": [
+   "DOI:10.1136/bmj.n71"
+  ]
+ },
+ {
+  "name": "braces",
+  "text": "{10.1136/bmj.n71}",
+  "ids": [
+   "DOI:10.1136/bmj.n71"
+  ]
+ },
+ {
+  "name": "angle",
+  "text": "<https://doi.org/10.1136/bmj.n71>",
+  "ids": [
+   "DOI:10.1136/bmj.n71"
+  ]
+ },
+ {
+  "name": "double quotes",
+  "text": "\"10.1136/bmj.n71\"",
+  "ids": [
+   "DOI:10.1136/bmj.n71"
+  ]
+ },
+ {
+  "name": "curly quotes",
+  "text": "“10.1136/bmj.n71”",
+  "ids": [
+   "DOI:10.1136/bmj.n71"
+  ]
+ },
+ {
+  "name": "romanian quotes",
+  "text": "„10.1136/bmj.n71”",
+  "ids": [
+   "DOI:10.1136/bmj.n71"
+  ]
+ },
+ {
+  "name": "guillemets",
+  "text": "«10.1136/bmj.n71»",
+  "ids": [
+   "DOI:10.1136/bmj.n71"
+  ]
+ },
+ {
+  "name": "single quotes",
+  "text": "'10.1136/bmj.n71'",
+  "ids": [
+   "DOI:10.1136/bmj.n71"
+  ]
+ },
+ {
+  "name": "backticks",
+  "text": "`10.1136/bmj.n71`",
+  "ids": [
+   "DOI:10.1136/bmj.n71"
+  ]
+ },
+ {
+  "name": "bold",
+  "text": "**10.1136/bmj.n71**",
+  "ids": [
+   "DOI:10.1136/bmj.n71"
+  ]
+ },
+ {
+  "name": "italic underscore",
+  "text": "_10.1136/bmj.n71_",
+  "ids": [
+   "DOI:10.1136/bmj.n71"
+  ]
+ },
+ {
+  "name": "nested wrappers",
+  "text": "([doi: 10.1136/bmj.n71]).",
+  "ids": [
+   "DOI:10.1136/bmj.n71"
+  ]
+ },
+ {
+  "name": "lancet parens",
+  "text": "10.1016/S0140-6736(05)67346-8",
+  "ids": [
+   "DOI:10.1016/S0140-6736(05)67346-8"
+  ]
+ },
+ {
+  "name": "lancet parens in sentence",
+  "text": "Available at https://doi.org/10.1016/S0140-6736(05)67346-8.",
+  "ids": [
+   "DOI:10.1016/S0140-6736(05)67346-8"
+  ]
+ },
+ {
+  "name": "charlson",
+  "text": "10.1016/0021-9681(87)90171-8",
+  "ids": [
+   "DOI:10.1016/0021-9681(87)90171-8"
+  ]
+ },
+ {
+  "name": "charlson in sentence",
+  "text": "Available at https://doi.org/10.1016/0021-9681(87)90171-8.",
+  "ids": [
+   "DOI:10.1016/0021-9681(87)90171-8"
+  ]
+ },
+ {
+  "name": "sici",
+  "text": "10.1002/(SICI)1097-0258(19980815/30)17:15/16<1661::AID-SIM968>3.0.CO;2-2",
+  "ids": [
+   "DOI:10.1002/(SICI)1097-0258(19980815/30)17:15/16<1661::AID-SIM968>3.0.CO;2-2"
+  ]
+ },
+ {
+  "name": "sici in sentence",
+  "text": "Available at https://doi.org/10.1002/(SICI)1097-0258(19980815/30)17:15/16<1661::AID-SIM968>3.0.CO;2-2.",
+  "ids": [
+   "DOI:10.1002/(SICI)1097-0258(19980815/30)17:15/16<1661::AID-SIM968>3.0.CO;2-2"
+  ]
+ },
+ {
+  "name": "sici jbm",
+  "text": "10.1002/(SICI)1097-4636(199708)36:3<421::AID-JBM17>3.0.CO;2-E",
+  "ids": [
+   "DOI:10.1002/(SICI)1097-4636(199708)36:3<421::AID-JBM17>3.0.CO;2-E"
+  ]
+ },
+ {
+  "name": "sici jbm in sentence",
+  "text": "Available at https://doi.org/10.1002/(SICI)1097-4636(199708)36:3<421::AID-JBM17>3.0.CO;2-E.",
+  "ids": [
+   "DOI:10.1002/(SICI)1097-4636(199708)36:3<421::AID-JBM17>3.0.CO;2-E"
+  ]
+ },
+ {
+  "name": "sici hash",
+  "text": "10.1002/(SICI)1096-8652(199911)62:3<135::AID-AJH1>3.0.CO;2-#",
+  "ids": [
+   "DOI:10.1002/(SICI)1096-8652(199911)62:3<135::AID-AJH1>3.0.CO;2-#"
+  ]
+ },
+ {
+  "name": "sici hash in sentence",
+  "text": "Available at https://doi.org/10.1002/(SICI)1096-8652(199911)62:3<135::AID-AJH1>3.0.CO;2-#.",
+  "ids": [
+   "DOI:10.1002/(SICI)1096-8652(199911)62:3<135::AID-AJH1>3.0.CO;2-#"
+  ]
+ },
+ {
+  "name": "zenodo",
+  "text": "10.5281/zenodo.1234567",
+  "ids": [
+   "DOI:10.5281/zenodo.1234567"
+  ]
+ },
+ {
+  "name": "zenodo in sentence",
+  "text": "Available at https://doi.org/10.5281/zenodo.1234567.",
+  "ids": [
+   "DOI:10.5281/zenodo.1234567"
+  ]
+ },
+ {
+  "name": "figshare v2",
+  "text": "10.6084/m9.figshare.1541884.v2",
+  "ids": [
+   "DOI:10.6084/m9.figshare.1541884.v2"
+  ]
+ },
+ {
+  "name": "figshare v2 in sentence",
+  "text": "Available at https://doi.org/10.6084/m9.figshare.1541884.v2.",
+  "ids": [
+   "DOI:10.6084/m9.figshare.1541884.v2"
+  ]
+ },
+ {
+  "name": "plos",
+  "text": "10.1371/journal.pone.0000308",
+  "ids": [
+   "DOI:10.1371/journal.pone.0000308"
+  ]
+ },
+ {
+  "name": "plos in sentence",
+  "text": "Available at https://doi.org/10.1371/journal.pone.0000308.",
+  "ids": [
+   "DOI:10.1371/journal.pone.0000308"
+  ]
+ },
+ {
+  "name": "supplement s001",
+  "text": "10.1371/journal.pmed.0020124.s001",
+  "ids": [
+   "DOI:10.1371/journal.pmed.0020124.s001"
+  ]
+ },
+ {
+  "name": "supplement s001 in sentence",
+  "text": "Available at https://doi.org/10.1371/journal.pmed.0020124.s001.",
+  "ids": [
+   "DOI:10.1371/journal.pmed.0020124.s001"
+  ]
+ },
+ {
+  "name": "chapter underscore",
+  "text": "10.1007/978-3-319-24574-4_28",
+  "ids": [
+   "DOI:10.1007/978-3-319-24574-4_28"
+  ]
+ },
+ {
+  "name": "chapter underscore in sentence",
+  "text": "Available at https://doi.org/10.1007/978-3-319-24574-4_28.",
+  "ids": [
+   "DOI:10.1007/978-3-319-24574-4_28"
+  ]
+ },
+ {
+  "name": "cochrane pub",
+  "text": "10.1002/14651858.CD000259.pub3",
+  "ids": [
+   "DOI:10.1002/14651858.CD000259.pub3"
+  ]
+ },
+ {
+  "name": "cochrane pub in sentence",
+  "text": "Available at https://doi.org/10.1002/14651858.CD000259.pub3.",
+  "ids": [
+   "DOI:10.1002/14651858.CD000259.pub3"
+  ]
+ },
+ {
+  "name": "watson crick",
+  "text": "10.1038/171737a0",
+  "ids": [
+   "DOI:10.1038/171737a0"
+  ]
+ },
+ {
+  "name": "watson crick in sentence",
+  "text": "Available at https://doi.org/10.1038/171737a0.",
+  "ids": [
+   "DOI:10.1038/171737a0"
+  ]
+ },
+ {
+  "name": "colon suffix",
+  "text": "10.1093/acprof:oso/9780198566304.001.0001",
+  "ids": [
+   "DOI:10.1093/acprof:oso/9780198566304.001.0001"
+  ]
+ },
+ {
+  "name": "colon suffix in sentence",
+  "text": "Available at https://doi.org/10.1093/acprof:oso/9780198566304.001.0001.",
+  "ids": [
+   "DOI:10.1093/acprof:oso/9780198566304.001.0001"
+  ]
+ },
+ {
+  "name": "semicolon inside",
+  "text": "10.1002/1097-0142(20000101)88:1<174::AID-CNCR24>3.0.CO;2-V",
+  "ids": [
+   "DOI:10.1002/1097-0142(20000101)88:1<174::AID-CNCR24>3.0.CO;2-V"
+  ]
+ },
+ {
+  "name": "semicolon inside in sentence",
+  "text": "Available at https://doi.org/10.1002/1097-0142(20000101)88:1<174::AID-CNCR24>3.0.CO;2-V.",
+  "ids": [
+   "DOI:10.1002/1097-0142(20000101)88:1<174::AID-CNCR24>3.0.CO;2-V"
+  ]
+ },
+ {
+  "name": "plus",
+  "text": "10.1000/abc+def.12",
+  "ids": [
+   "DOI:10.1000/abc+def.12"
+  ]
+ },
+ {
+  "name": "plus in sentence",
+  "text": "Available at https://doi.org/10.1000/abc+def.12.",
+  "ids": [
+   "DOI:10.1000/abc+def.12"
+  ]
+ },
+ {
+  "name": "hash inside",
+  "text": "10.1000/issue#4.5",
+  "ids": [
+   "DOI:10.1000/issue#4.5"
+  ]
+ },
+ {
+  "name": "hash inside in sentence",
+  "text": "Available at https://doi.org/10.1000/issue#4.5.",
+  "ids": [
+   "DOI:10.1000/issue#4.5"
+  ]
+ },
+ {
+  "name": "angle suffix",
+  "text": "10.1000/abc<12>xy",
+  "ids": [
+   "DOI:10.1000/abc<12>xy"
+  ]
+ },
+ {
+  "name": "angle suffix in sentence",
+  "text": "Available at https://doi.org/10.1000/abc<12>xy.",
+  "ids": [
+   "DOI:10.1000/abc<12>xy"
+  ]
+ },
+ {
+  "name": "zenodo v",
+  "text": "10.5281/zenodo.3242074.v1",
+  "ids": [
+   "DOI:10.5281/zenodo.3242074.v1"
+  ]
+ },
+ {
+  "name": "zenodo v in sentence",
+  "text": "Available at https://doi.org/10.5281/zenodo.3242074.v1.",
+  "ids": [
+   "DOI:10.5281/zenodo.3242074.v1"
+  ]
+ },
+ {
+  "name": "book isbn suffix",
+  "text": "10.1007/978-1-4614-7138-7",
+  "ids": [
+   "DOI:10.1007/978-1-4614-7138-7"
+  ]
+ },
+ {
+  "name": "book isbn suffix in sentence",
+  "text": "Available at https://doi.org/10.1007/978-1-4614-7138-7.",
+  "ids": [
+   "DOI:10.1007/978-1-4614-7138-7"
+  ]
+ },
+ {
+  "name": "apa",
+  "text": "10.1037/0003-066X.59.1.29",
+  "ids": [
+   "DOI:10.1037/0003-066X.59.1.29"
+  ]
+ },
+ {
+  "name": "apa in sentence",
+  "text": "Available at https://doi.org/10.1037/0003-066X.59.1.29.",
+  "ids": [
+   "DOI:10.1037/0003-066X.59.1.29"
+  ]
+ },
+ {
+  "name": "jstor",
+  "text": "10.2307/2529310",
+  "ids": [
+   "DOI:10.2307/2529310"
+  ]
+ },
+ {
+  "name": "jstor in sentence",
+  "text": "Available at https://doi.org/10.2307/2529310.",
+  "ids": [
+   "DOI:10.2307/2529310"
+  ]
+ },
+ {
+  "name": "ieee",
+  "text": "10.1109/CVPR.2016.90",
+  "ids": [
+   "DOI:10.1109/CVPR.2016.90"
+  ]
+ },
+ {
+  "name": "ieee in sentence",
+  "text": "Available at https://doi.org/10.1109/CVPR.2016.90.",
+  "ids": [
+   "DOI:10.1109/CVPR.2016.90"
+  ]
+ },
+ {
+  "name": "acm",
+  "text": "10.1145/3065386",
+  "ids": [
+   "DOI:10.1145/3065386"
+  ]
+ },
+ {
+  "name": "acm in sentence",
+  "text": "Available at https://doi.org/10.1145/3065386.",
+  "ids": [
+   "DOI:10.1145/3065386"
+  ]
+ },
+ {
+  "name": "arxiv",
+  "text": "10.48550/arXiv.1706.03762",
+  "ids": [
+   "DOI:10.48550/arXiv.1706.03762"
+  ]
+ },
+ {
+  "name": "arxiv in sentence",
+  "text": "Available at https://doi.org/10.48550/arXiv.1706.03762.",
+  "ids": [
+   "DOI:10.48550/arXiv.1706.03762"
+  ]
+ },
+ {
+  "name": "subprefix",
+  "text": "10.1000.10/abc123",
+  "ids": [
+   "DOI:10.1000.10/abc123"
+  ]
+ },
+ {
+  "name": "subprefix in sentence",
+  "text": "Available at https://doi.org/10.1000.10/abc123.",
+  "ids": [
+   "DOI:10.1000.10/abc123"
+  ]
+ },
+ {
+  "name": "parens end",
+  "text": "10.1000/xyz(2)",
+  "ids": [
+   "DOI:10.1000/xyz(2)"
+  ]
+ },
+ {
+  "name": "parens end in sentence",
+  "text": "Available at https://doi.org/10.1000/xyz(2).",
+  "ids": [
+   "DOI:10.1000/xyz(2)"
+  ]
+ },
+ {
+  "name": "square inside",
+  "text": "10.1000/a[1]b",
+  "ids": [
+   "DOI:10.1000/a[1]b"
+  ]
+ },
+ {
+  "name": "square inside in sentence",
+  "text": "Available at https://doi.org/10.1000/a[1]b.",
+  "ids": [
+   "DOI:10.1000/a[1]b"
+  ]
+ },
+ {
+  "name": "lancet wrapped",
+  "text": "(Lancet; 10.1016/S0140-6736(05)67346-8)",
+  "ids": [
+   "DOI:10.1016/S0140-6736(05)67346-8"
+  ]
+ },
+ {
+  "name": "charlson ref",
+  "text": "Charlson ME, Pompei P. A new method. J Chronic Dis. 1987;40(5):373-83. doi: 10.1016/0021-9681(87)90171-8.",
+  "ids": [
+   "DOI:10.1016/0021-9681(87)90171-8"
+  ]
+ },
+ {
+  "name": "sici ref",
+  "text": "D'Agostino RB. Propensity score methods. Stat Med. 1998;17:2265-81. doi:10.1002/(SICI)1097-0258(19980815/30)17:15/16<1661::AID-SIM968>3.0.CO;2-2",
+  "ids": [
+   "DOI:10.1002/(SICI)1097-0258(19980815/30)17:15/16<1661::AID-SIM968>3.0.CO;2-2"
+  ]
+ },
+ {
+  "name": "trailing paren legit",
+  "text": "10.1000/abc(1).",
+  "ids": [
+   "DOI:10.1000/abc(1)"
+  ]
+ },
+ {
+  "name": "harvard",
+  "text": "Page, M.J., McKenzie, J.E. and Bossuyt, P.M. (2021) 'The PRISMA 2020 statement', BMJ, 372, p. n71. Available at: https://doi.org/10.1136/bmj.n71 (Accessed: 3 May 2024).",
+  "ids": [
+   "DOI:10.1136/bmj.n71"
+  ],
+  "loose": []
+ },
+ {
+  "name": "vancouver numbered",
+  "text": "1. Harris CR, Millman KJ, van der Walt SJ, et al. Array programming with NumPy. Nature. 2020;585(7825):357-362. doi:10.1038/s41586-020-2649-2",
+  "ids": [
+   "DOI:10.1038/s41586-020-2649-2"
+  ],
+  "loose": []
+ },
+ {
+  "name": "apa",
+  "text": "Watson, J. D., & Crick, F. H. C. (1953). Molecular structure of nucleic acids. Nature, 171(4356), 737-738. https://doi.org/10.1038/171737a0",
+  "ids": [
+   "DOI:10.1038/171737a0"
+  ],
+  "loose": []
+ },
+ {
+  "name": "vancouver pmid pmcid",
+  "text": "Page MJ, McKenzie JE. PRISMA 2020. BMJ. 2021;372:n71. doi: 10.1136/bmj.n71. PMID: 33782057; PMCID: PMC8005924.",
+  "ids": [
+   "DOI:10.1136/bmj.n71",
+   "PMID:33782057",
+   "PMCID:PMC8005924"
+  ]
+ },
+ {
+  "name": "bullets",
+  "text": "- 10.1136/bmj.n71\n- 10.1038/s41586-020-2649-2\n• 10.1038/171737a0\n* 10.1371/journal.pone.0000308",
+  "ids": [
+   "DOI:10.1136/bmj.n71",
+   "DOI:10.1038/s41586-020-2649-2",
+   "DOI:10.1038/171737a0",
+   "DOI:10.1371/journal.pone.0000308"
+  ]
+ },
+ {
+  "name": "numbered list",
+  "text": "[1] 10.1136/bmj.n71\n[2] 10.1038/s41586-020-2649-2\n3) 10.1038/171737a0",
+  "ids": [
+   "DOI:10.1136/bmj.n71",
+   "DOI:10.1038/s41586-020-2649-2",
+   "DOI:10.1038/171737a0"
+  ]
+ },
+ {
+  "name": "excel column",
+  "text": "DOI\n10.1136/bmj.n71\n10.1038/s41586-020-2649-2\n10.1038/171737a0",
+  "ids": [
+   "DOI:10.1136/bmj.n71",
+   "DOI:10.1038/s41586-020-2649-2",
+   "DOI:10.1038/171737a0"
+  ]
+ },
+ {
+  "name": "word table tabs",
+  "text": "1\tPage 2021\t10.1136/bmj.n71\t2021\n2\tHarris 2020\t10.1038/s41586-020-2649-2\t2020",
+  "ids": [
+   "DOI:10.1136/bmj.n71",
+   "DOI:10.1038/s41586-020-2649-2"
+  ]
+ },
+ {
+  "name": "table doi first",
+  "text": "10.1136/bmj.n71\t372\n10.1038/s41586-020-2649-2\t585",
+  "ids": [
+   "DOI:10.1136/bmj.n71",
+   "DOI:10.1038/s41586-020-2649-2"
+  ]
+ },
+ {
+  "name": "markdown link",
+  "text": "[the statement](https://doi.org/10.1136/bmj.n71)",
+  "ids": [
+   "DOI:10.1136/bmj.n71"
+  ],
+  "dup": 0
+ },
+ {
+  "name": "markdown doi label",
+  "text": "[10.1136/bmj.n71](https://doi.org/10.1136/bmj.n71)",
+  "ids": [
+   "DOI:10.1136/bmj.n71"
+  ],
+  "dup": 0
+ },
+ {
+  "name": "markdown two",
+  "text": "See [A](https://doi.org/10.1136/bmj.n71) and [B](http://dx.doi.org/10.1038/s41586-020-2649-2).",
+  "ids": [
+   "DOI:10.1136/bmj.n71",
+   "DOI:10.1038/s41586-020-2649-2"
+  ]
+ },
+ {
+  "name": "markdown parens doi",
+  "text": "[x](https://doi.org/10.1016/S0140-6736(05)67346-8)",
+  "ids": [
+   "DOI:10.1016/S0140-6736(05)67346-8"
+  ]
+ },
+ {
+  "name": "markdown escaped",
+  "text": "10.1007/978-3-319-24574-4\\_28",
+  "ids": [
+   "DOI:10.1007/978-3-319-24574-4_28"
+  ]
+ },
+ {
+  "name": "html anchor",
+  "text": "<a href=\"https://doi.org/10.1136/bmj.n71\">10.1136/bmj.n71</a>",
+  "ids": [
+   "DOI:10.1136/bmj.n71"
+  ],
+  "dup": 0
+ },
+ {
+  "name": "html anchor text only",
+  "text": "<p>Read <a href=\"https://doi.org/10.1136/bmj.n71\">here</a></p>",
+  "ids": [
+   "DOI:10.1136/bmj.n71"
+  ]
+ },
+ {
+  "name": "html table",
+  "text": "<table><tr><td>10.1136/bmj.n71</td><td>10.1038/s41586-020-2649-2</td></tr></table>",
+  "ids": [
+   "DOI:10.1136/bmj.n71",
+   "DOI:10.1038/s41586-020-2649-2"
+  ]
+ },
+ {
+  "name": "html inline tags",
+  "text": "<i>doi</i>: <span>10.1136/bmj.n71</span><br/>",
+  "ids": [
+   "DOI:10.1136/bmj.n71"
+  ]
+ },
+ {
+  "name": "html entities sici",
+  "text": "10.1002/(SICI)1097-0258(19980815/30)17:15/16&lt;1661::AID-SIM968&gt;3.0.CO;2-2",
+  "ids": [
+   "DOI:10.1002/(SICI)1097-0258(19980815/30)17:15/16<1661::AID-SIM968>3.0.CO;2-2"
+  ]
+ },
+ {
+  "name": "html amp entity",
+  "text": "10.1000/a&amp;b12",
+  "ids": [
+   "DOI:10.1000/a&b12"
+  ]
+ },
+ {
+  "name": "html slash entity",
+  "text": "10.1136&#x2F;bmj.n71",
+  "ids": [
+   "DOI:10.1136/bmj.n71"
+  ]
+ },
+ {
+  "name": "nbsp entity",
+  "text": "doi:&nbsp;10.1136/bmj.n71&nbsp;end",
+  "ids": [
+   "DOI:10.1136/bmj.n71"
+  ]
+ },
+ {
+  "name": "sici in html",
+  "text": "<p>10.1002/(SICI)1097-0258(19980815/30)17:15/16<1661::AID-SIM968>3.0.CO;2-2</p>",
+  "ids": [
+   "DOI:10.1002/(SICI)1097-0258(19980815/30)17:15/16<1661::AID-SIM968>3.0.CO;2-2"
+  ]
+ },
+ {
+  "name": "two on line space",
+  "text": "10.1136/bmj.n71 10.1038/s41586-020-2649-2",
+  "ids": [
+   "DOI:10.1136/bmj.n71",
+   "DOI:10.1038/s41586-020-2649-2"
+  ]
+ },
+ {
+  "name": "two comma",
+  "text": "10.1136/bmj.n71, 10.1038/s41586-020-2649-2",
+  "ids": [
+   "DOI:10.1136/bmj.n71",
+   "DOI:10.1038/s41586-020-2649-2"
+  ]
+ },
+ {
+  "name": "two comma glued",
+  "text": "10.1136/bmj.n71,10.1038/s41586-020-2649-2",
+  "ids": [
+   "DOI:10.1136/bmj.n71",
+   "DOI:10.1038/s41586-020-2649-2"
+  ]
+ },
+ {
+  "name": "two semicolon glued",
+  "text": "10.1136/bmj.n71;10.1038/s41586-020-2649-2",
+  "ids": [
+   "DOI:10.1136/bmj.n71",
+   "DOI:10.1038/s41586-020-2649-2"
+  ]
+ },
+ {
+  "name": "glued urls",
+  "text": "https://doi.org/10.1136/bmj.n71https://doi.org/10.1038/s41586-020-2649-2",
+  "ids": [
+   "DOI:10.1136/bmj.n71",
+   "DOI:10.1038/s41586-020-2649-2"
+  ]
+ },
+ {
+  "name": "glued doi labels",
+  "text": "doi:10.1136/bmj.n71doi:10.1038/s41586-020-2649-2",
+  "ids": [
+   "DOI:10.1136/bmj.n71",
+   "DOI:10.1038/s41586-020-2649-2"
+  ]
+ },
+ {
+  "name": "glued bare",
+  "text": "10.1136/bmj.n7110.1038/s41586-020-2649-2",
+  "ids": [
+   "DOI:10.1136/bmj.n71",
+   "DOI:10.1038/s41586-020-2649-2"
+  ]
+ },
+ {
+  "name": "glued pipe",
+  "text": "10.1136/bmj.n71|10.1038/s41586-020-2649-2",
+  "ids": [
+   "DOI:10.1136/bmj.n71",
+   "DOI:10.1038/s41586-020-2649-2"
+  ]
+ },
+ {
+  "name": "glued plus",
+  "text": "10.1136/bmj.n71+10.1038/s41586-020-2649-2",
+  "ids": [
+   "DOI:10.1136/bmj.n71",
+   "DOI:10.1038/s41586-020-2649-2"
+  ]
+ },
+ {
+  "name": "five inline",
+  "text": "(10.1136/bmj.n71; 10.1038/s41586-020-2649-2; 10.1038/171737a0; 10.1371/journal.pone.0000308; 10.1016/0021-9681(87)90171-8)",
+  "ids": [
+   "DOI:10.1136/bmj.n71",
+   "DOI:10.1038/s41586-020-2649-2",
+   "DOI:10.1038/171737a0",
+   "DOI:10.1371/journal.pone.0000308",
+   "DOI:10.1016/0021-9681(87)90171-8"
+  ]
+ },
+ {
+  "name": "and between",
+  "text": "10.1136/bmj.n71 and 10.1038/s41586-020-2649-2.",
+  "ids": [
+   "DOI:10.1136/bmj.n71",
+   "DOI:10.1038/s41586-020-2649-2"
+  ]
+ },
+ {
+  "name": "glued word",
+  "text": "10.1038/s41586-020-2649-2.Available online",
+  "ids": [
+   "DOI:10.1038/s41586-020-2649-2"
+  ]
+ },
+ {
+  "name": "glued accessed",
+  "text": "https://doi.org/10.1038/s41586-020-2649-2Accessed 3 May",
+  "ids": [
+   "DOI:10.1038/s41586-020-2649-2"
+  ]
+ },
+ {
+  "name": "glued bracket",
+  "text": "10.1038/s41586-020-2649-2[Online]",
+  "ids": [
+   "DOI:10.1038/s41586-020-2649-2"
+  ]
+ },
+ {
+  "name": "glued comma word",
+  "text": "10.1038/s41586-020-2649-2,Smith",
+  "ids": [
+   "DOI:10.1038/s41586-020-2649-2"
+  ]
+ },
+ {
+  "name": "glued PMID",
+  "text": "10.1136/bmj.n71.PMID:33782057",
+  "ids": [
+   "DOI:10.1136/bmj.n71",
+   "PMID:33782057"
+  ]
+ },
+ {
+  "name": "percent slash",
+  "text": "10.1136%2Fbmj.n71",
+  "ids": [
+   "DOI:10.1136/bmj.n71"
+  ]
+ },
+ {
+  "name": "percent url",
+  "text": "https://doi.org/10.1016%2FS0140-6736%2805%2967346-8",
+  "ids": [
+   "DOI:10.1016/S0140-6736(05)67346-8"
+  ]
+ },
+ {
+  "name": "percent sici",
+  "text": "https://doi.org/10.1002/%28SICI%291097-0258%2819980815/30%2917%3A15/16%3C1661%3A%3AAID-SIM968%3E3.0.CO%3B2-2",
+  "ids": [
+   "DOI:10.1002/(SICI)1097-0258(19980815/30)17:15/16<1661::AID-SIM968>3.0.CO;2-2"
+  ]
+ },
+ {
+  "name": "proxy host",
+  "text": "https://doi-org.ezproxy.univ.edu/10.1136/bmj.n71",
+  "ids": [
+   "DOI:10.1136/bmj.n71"
+  ]
+ },
+ {
+  "name": "proxy login",
+  "text": "https://ezproxy.univ.edu/login?url=https://doi.org/10.1136/bmj.n71",
+  "ids": [
+   "DOI:10.1136/bmj.n71"
+  ]
+ },
+ {
+  "name": "proxy encoded",
+  "text": "https://ezproxy.univ.edu/login?url=https%3A%2F%2Fdoi.org%2F10.1136%2Fbmj.n71&auth=1",
+  "ids": [
+   "DOI:10.1136/bmj.n71"
+  ]
+ },
+ {
+  "name": "doi.org utm",
+  "text": "https://doi.org/10.1136/bmj.n71?utm_source=mail&utm_medium=x",
+  "ids": [
+   "DOI:10.1136/bmj.n71"
+  ]
+ },
+ {
+  "name": "wiley full",
+  "text": "https://onlinelibrary.wiley.com/doi/full/10.1002/sim.4067",
+  "ids": [
+   "DOI:10.1002/sim.4067"
+  ]
+ },
+ {
+  "name": "wiley suffix",
+  "text": "https://onlinelibrary.wiley.com/doi/10.1002/sim.4067/abstract",
+  "ids": [
+   "DOI:10.1002/sim.4067"
+  ]
+ },
+ {
+  "name": "frontiers",
+  "text": "https://www.frontiersin.org/articles/10.3389/fpsyg.2020.01234/full",
+  "ids": [
+   "DOI:10.3389/fpsyg.2020.01234"
+  ]
+ },
+ {
+  "name": "springer pdf",
+  "text": "https://link.springer.com/content/pdf/10.1007/978-3-319-24574-4_28.pdf",
+  "ids": [
+   "DOI:10.1007/978-3-319-24574-4_28"
+  ]
+ },
+ {
+  "name": "tandf query",
+  "text": "https://www.tandfonline.com/doi/full/10.1080/01621459.1958.10501452?scroll=top&needAccess=true",
+  "ids": [
+   "DOI:10.1080/01621459.1958.10501452"
+  ]
+ },
+ {
+  "name": "plos query",
+  "text": "https://journals.plos.org/plosone/article?id=10.1371/journal.pone.0000308&type=printable",
+  "ids": [
+   "DOI:10.1371/journal.pone.0000308"
+  ]
+ },
+ {
+  "name": "sage pdf",
+  "text": "https://journals.sagepub.com/doi/pdf/10.1177/0962280215588241",
+  "ids": [
+   "DOI:10.1177/0962280215588241"
+  ]
+ },
+ {
+  "name": "biorxiv version",
+  "text": "https://www.biorxiv.org/content/10.1101/2020.03.22.002386v3.full.pdf",
+  "ids": [
+   "DOI:10.1101/2020.03.22.002386"
+  ],
+  "alt": [
+   "10.1101/2020.03.22.002386v3.full.pdf"
+  ]
+ },
+ {
+  "name": "science epdf",
+  "text": "https://www.science.org/doi/epdf/10.1126/science.1225829",
+  "ids": [
+   "DOI:10.1126/science.1225829"
+  ]
+ },
+ {
+  "name": "url fragment page",
+  "text": "https://www.ahajournals.org/doi/10.1161/CIR.0000000000000659#sec-1",
+  "ids": [
+   "DOI:10.1161/CIR.0000000000000659"
+  ]
+ },
+ {
+  "name": "zero width",
+  "text": "10.1136/bmj​.n71",
+  "ids": [
+   "DOI:10.1136/bmj.n71"
+  ]
+ },
+ {
+  "name": "zero width in prefix",
+  "text": "10.‍1136/bmj.n71",
+  "ids": [
+   "DOI:10.1136/bmj.n71"
+  ]
+ },
+ {
+  "name": "soft hyphen",
+  "text": "10.1038/s41586-020-26­49-2",
+  "ids": [
+   "DOI:10.1038/s41586-020-2649-2"
+  ]
+ },
+ {
+  "name": "soft hyphen break",
+  "text": "10.1038/s41586-020-26­\n49-2",
+  "ids": [
+   "DOI:10.1038/s41586-020-2649-2"
+  ]
+ },
+ {
+  "name": "bom and lrm",
+  "text": "﻿doi:‎10.1136/bmj.n71‏",
+  "ids": [
+   "DOI:10.1136/bmj.n71"
+  ]
+ },
+ {
+  "name": "nbsp",
+  "text": "DOI: 10.1136/bmj.n71 ",
+  "ids": [
+   "DOI:10.1136/bmj.n71"
+  ]
+ },
+ {
+  "name": "en dash",
+  "text": "10.1038/s41586–020–2649–2",
+  "ids": [
+   "DOI:10.1038/s41586-020-2649-2"
+  ]
+ },
+ {
+  "name": "unicode hyphen",
+  "text": "10.1038/s41586‐020‐2649‐2",
+  "ids": [
+   "DOI:10.1038/s41586-020-2649-2"
+  ]
+ },
+ {
+  "name": "minus sign",
+  "text": "10.1016/S0140−6736(05)67346−8",
+  "ids": [
+   "DOI:10.1016/S0140-6736(05)67346-8"
+  ]
+ },
+ {
+  "name": "division slash",
+  "text": "10.1136∕bmj.n71",
+  "ids": [
+   "DOI:10.1136/bmj.n71"
+  ]
+ },
+ {
+  "name": "fullwidth parens",
+  "text": "（10.1136/bmj.n71）",
+  "ids": [
+   "DOI:10.1136/bmj.n71"
+  ]
+ },
+ {
+  "name": "ideographic space",
+  "text": "10.1136/bmj.n71　10.1038/s41586-020-2649-2",
+  "ids": [
+   "DOI:10.1136/bmj.n71",
+   "DOI:10.1038/s41586-020-2649-2"
+  ]
+ },
+ {
+  "name": "crlf",
+  "text": "10.1136/bmj.n71\r\n10.1038/s41586-020-2649-2\r\n",
+  "ids": [
+   "DOI:10.1136/bmj.n71",
+   "DOI:10.1038/s41586-020-2649-2"
+  ]
+ },
+ {
+  "name": "break after slash",
+  "text": "https://doi.org/10.1038/\ns41586-020-2649-2",
+  "ids": [
+   "DOI:10.1038/s41586-020-2649-2"
+  ]
+ },
+ {
+  "name": "break after slash space",
+  "text": "doi: 10.1038/ s41586-020-2649-2",
+  "ids": [
+   "DOI:10.1038/s41586-020-2649-2"
+  ]
+ },
+ {
+  "name": "break after hyphen",
+  "text": "10.1038/s41586-020-\n2649-2",
+  "ids": [
+   "DOI:10.1038/s41586-020-2649-2"
+  ]
+ },
+ {
+  "name": "break after hyphen space",
+  "text": "10.1038/s41586-020- 2649-2",
+  "ids": [
+   "DOI:10.1038/s41586-020-2649-2"
+  ]
+ },
+ {
+  "name": "break after underscore",
+  "text": "10.1007/978-3-319-24574-4_\n28",
+  "ids": [
+   "DOI:10.1007/978-3-319-24574-4_28"
+  ]
+ },
+ {
+  "name": "break inside parens",
+  "text": "10.1016/S0140-6736(\n05)67346-8",
+  "ids": [
+   "DOI:10.1016/S0140-6736(05)67346-8"
+  ]
+ },
+ {
+  "name": "break sici angle",
+  "text": "10.1002/(SICI)1097-0258(19980815/30)17:15/16<\n1661::AID-SIM968>3.0.CO;2-2",
+  "ids": [
+   "DOI:10.1002/(SICI)1097-0258(19980815/30)17:15/16<1661::AID-SIM968>3.0.CO;2-2"
+  ]
+ },
+ {
+  "name": "break before dot",
+  "text": "10.1371/journal\n.pone.0000308",
+  "ids": [
+   "DOI:10.1371/journal.pone.0000308"
+  ]
+ },
+ {
+  "name": "break after dot digits",
+  "text": "10.1016/j.cell.2020.\n01.001",
+  "ids": [
+   "DOI:10.1016/j.cell.2020.01.001"
+  ]
+ },
+ {
+  "name": "break mid number",
+  "text": "10.1016/j.ajodo.20\n20.05.001",
+  "ids": [
+   "DOI:10.1016/j.ajodo.2020.05.001"
+  ]
+ },
+ {
+  "name": "break unsure",
+  "text": "10.1038/s41586-020-26\n49-2",
+  "ids": [
+   "DOI:10.1038/s41586-020-26"
+  ],
+  "alt": [
+   "10.1038/s41586-020-2649-2"
+  ]
+ },
+ {
+  "name": "period then next sentence",
+  "text": "See 10.1234/abc.2024.001.\nThe next line starts here.",
+  "ids": [
+   "DOI:10.1234/abc.2024.001"
+  ]
+ },
+ {
+  "name": "period then next list item",
+  "text": "doi:10.1136/bmj.n71.\n2. Smith J. Other.",
+  "ids": [
+   "DOI:10.1136/bmj.n71"
+  ]
+ },
+ {
+  "name": "then bracket item",
+  "text": "10.1136/bmj.n71\n[4] Next",
+  "ids": [
+   "DOI:10.1136/bmj.n71"
+  ]
+ },
+ {
+  "name": "then year line",
+  "text": "10.1136/bmj.n71\n2021",
+  "ids": [
+   "DOI:10.1136/bmj.n71"
+  ]
+ },
+ {
+  "name": "then pages",
+  "text": "10.1136/bmj.n71\n123-130",
+  "ids": [
+   "DOI:10.1136/bmj.n71"
+  ]
+ },
+ {
+  "name": "then date",
+  "text": "10.1136/bmj.n71\n12.05.2020",
+  "ids": [
+   "DOI:10.1136/bmj.n71"
+  ]
+ },
+ {
+  "name": "then second doi",
+  "text": "10.1136/bmj.n71\n10.1038/s41586-020-2649-2",
+  "ids": [
+   "DOI:10.1136/bmj.n71",
+   "DOI:10.1038/s41586-020-2649-2"
+  ]
+ },
+ {
+  "name": "then pmid",
+  "text": "10.1136/bmj.n71\nPMID: 33782057",
+  "ids": [
+   "DOI:10.1136/bmj.n71",
+   "PMID:33782057"
+  ]
+ },
+ {
+  "name": "blank line not joined",
+  "text": "10.1038/s41586-020-\n\n2649-2 words",
+  "ids": []
+ },
+ {
+  "name": "dup plain",
+  "text": "10.1136/bmj.n71\n10.1038/s41586-020-2649-2\n10.1136/bmj.n71",
+  "ids": [
+   "DOI:10.1136/bmj.n71",
+   "DOI:10.1038/s41586-020-2649-2"
+  ],
+  "dup": 1
+ },
+ {
+  "name": "dup case",
+  "text": "10.1016/S0140-6736(05)67346-8 10.1016/s0140-6736(05)67346-8",
+  "ids": [
+   "DOI:10.1016/S0140-6736(05)67346-8"
+  ],
+  "dup": 1
+ },
+ {
+  "name": "dup forms",
+  "text": "doi:10.1136/bmj.n71 https://doi.org/10.1136/bmj.n71 10.1136/bmj.n71.",
+  "ids": [
+   "DOI:10.1136/bmj.n71"
+  ],
+  "dup": 2
+ },
+ {
+  "name": "order mixed",
+  "text": "PMID: 33782057 then 10.1038/s41586-020-2649-2 then ISBN 978-0-306-40615-7 then PMC8005924",
+  "ids": [
+   "PMID:33782057",
+   "DOI:10.1038/s41586-020-2649-2",
+   "ISBN:9780306406157",
+   "PMCID:PMC8005924"
+  ]
+ },
+ {
+  "name": "requirement example",
+  "text": "Smith et al. (2024). Research article.\nDOI: 10.1234/abc.2024.001.\nAlte informații: https://doi.org/10.5678/example.2023.015\n[3] Another article (doi:10.9012/test.009).",
+  "ids": [
+   "DOI:10.1234/abc.2024.001",
+   "DOI:10.5678/example.2023.015",
+   "DOI:10.9012/test.009"
+  ],
+  "loose": []
+ },
+ {
+  "name": "not: ip",
+  "text": "Server 10.1234.56.78 and 10.10.10.10/24",
+  "ids": []
+ },
+ {
+  "name": "not: version",
+  "text": "Version 10.1234 of the tool, v10.2345/1",
+  "ids": []
+ },
+ {
+  "name": "not: prefix only",
+  "text": "The prefix 10.1234 belongs to them",
+  "ids": []
+ },
+ {
+  "name": "not: prefix slash only",
+  "text": "10.1234/ is incomplete",
+  "ids": []
+ },
+ {
+  "name": "not: short registrant",
+  "text": "10.12/abcdef",
+  "ids": []
+ },
+ {
+  "name": "not: decimal",
+  "text": "The ratio was 10.5555 per 100",
+  "ids": []
+ },
+ {
+  "name": "not: decimal fraction",
+  "text": "values 110.1234/abc and 3.10.1234/abc",
+  "ids": []
+ },
+ {
+  "name": "not: measurement",
+  "text": "dose 10.2500/20 mg",
+  "ids": []
+ },
+ {
+  "name": "not: date slash",
+  "text": "period 10.2019/2020",
+  "ids": []
+ },
+ {
+  "name": "not: phone",
+  "text": "Tel. +40 21 318 0756, fax 021-318-0756",
+  "ids": []
+ },
+ {
+  "name": "not: phone 10",
+  "text": "phone 0-306-40615-2",
+  "ids": []
+ },
+ {
+  "name": "not: issn",
+  "text": "ISSN 1756-1833, e-ISSN 0959-8138",
+  "ids": []
+ },
+ {
+  "name": "not: patent",
+  "text": "US Patent 10,123,456 B2 and EP 3 456 789",
+  "ids": []
+ },
+ {
+  "name": "not: plain 8 digits",
+  "text": "The registry held 33782057 records in total.",
+  "ids": []
+ },
+ {
+  "name": "not: year list",
+  "text": "2019, 2020, 2021",
+  "ids": []
+ },
+ {
+  "name": "not: order number",
+  "text": "Order 9781234567 shipped",
+  "ids": []
+ },
+ {
+  "name": "not: bad isbn",
+  "text": "ISBN 978-0-306-40615-0",
+  "ids": []
+ },
+ {
+  "name": "not: bad bare isbn",
+  "text": "code 9780306406150 is wrong",
+  "ids": []
+ },
+ {
+  "name": "not: account",
+  "text": "IBAN RO49AAAA1B31007593840000",
+  "ids": []
+ },
+ {
+  "name": "not: pmc word",
+  "text": "The PMC group met 12 times",
+  "ids": []
+ },
+ {
+  "name": "not: pmid word",
+  "text": "PMID coverage in 2020",
+  "ids": []
+ },
+ {
+  "name": "not: doi words",
+  "text": "DOI: a persistent identifier",
+  "ids": []
+ },
+ {
+  "name": "not: short doi",
+  "text": "doi:10/gf4x9q",
+  "ids": []
+ },
+ {
+  "name": "not: ratio",
+  "text": "10.1000 / 3 = 3.33",
+  "ids": []
+ },
+ {
+  "name": "not: plain text",
+  "text": "Informed consent in forensic autopsy.",
+  "ids": []
+ },
+ {
+  "name": "not: empty",
+  "text": "",
+  "ids": []
+ },
+ {
+  "name": "not: url without",
+  "text": "https://example.org/articles/12345678",
+  "ids": []
+ },
+ {
+  "name": "not: isbn inside digits",
+  "text": "id 19780306406157 x",
+  "ids": []
+ },
+ {
+  "name": "not: time",
+  "text": "at 10.3045/s",
+  "ids": []
+ },
+ {
+  "name": "pmid",
+  "text": "PMID: 33782057",
+  "ids": [
+   "PMID:33782057"
+  ]
+ },
+ {
+  "name": "pmid glued",
+  "text": "PMID33782057",
+  "ids": [
+   "PMID:33782057"
+  ]
+ },
+ {
+  "name": "pmid space",
+  "text": "PMID 33782057.",
+  "ids": [
+   "PMID:33782057"
+  ]
+ },
+ {
+  "name": "pubmed id",
+  "text": "PubMed ID: 33782057",
+  "ids": [
+   "PMID:33782057"
+  ]
+ },
+ {
+  "name": "pmids list",
+  "text": "PMIDs: 33782057, 32939066 and 13054692",
+  "ids": [
+   "PMID:33782057",
+   "PMID:32939066",
+   "PMID:13054692"
+  ]
+ },
+ {
+  "name": "pmid then year",
+  "text": "PMID: 33782057, 2021",
+  "ids": [
+   "PMID:33782057"
+  ]
+ },
+ {
+  "name": "pubmed url",
+  "text": "https://pubmed.ncbi.nlm.nih.gov/33782057/",
+  "ids": [
+   "PMID:33782057"
+  ]
+ },
+ {
+  "name": "old pubmed url",
+  "text": "https://www.ncbi.nlm.nih.gov/pubmed/33782057",
+  "ids": [
+   "PMID:33782057"
+  ]
+ },
+ {
+  "name": "pmid column",
+  "text": "PMID\n33782057\n32939066",
+  "ids": [
+   "PMID:33782057",
+   "PMID:32939066"
+  ]
+ },
+ {
+  "name": "pmid table",
+  "text": "Author\tPMID\tYear\nPage\t33782057\t2021\nHarris\t32939066\t2020",
+  "ids": [
+   "PMID:33782057",
+   "PMID:32939066"
+  ]
+ },
+ {
+  "name": "pmid zero",
+  "text": "PMID: 013054692",
+  "ids": [
+   "PMID:13054692"
+  ]
+ },
+ {
+  "name": "pmcid",
+  "text": "PMCID: PMC8005924",
+  "ids": [
+   "PMCID:PMC8005924"
+  ]
+ },
+ {
+  "name": "pmc bare",
+  "text": "PMC8005924",
+  "ids": [
+   "PMCID:PMC8005924"
+  ]
+ },
+ {
+  "name": "pmcid digits",
+  "text": "PMCID: 8005924",
+  "ids": [
+   "PMCID:PMC8005924"
+  ]
+ },
+ {
+  "name": "pmc url",
+  "text": "https://pmc.ncbi.nlm.nih.gov/articles/PMC8005924/",
+  "ids": [
+   "PMCID:PMC8005924"
+  ]
+ },
+ {
+  "name": "isbn13",
+  "text": "ISBN 978-0-306-40615-7",
+  "ids": [
+   "ISBN:9780306406157"
+  ]
+ },
+ {
+  "name": "isbn label 13",
+  "text": "ISBN-13: 978-0306406157.",
+  "ids": [
+   "ISBN:9780306406157"
+  ]
+ },
+ {
+  "name": "isbn10 label",
+  "text": "ISBN-10: 0-8044-2957-x",
+  "ids": [
+   "ISBN:080442957X"
+  ]
+ },
+ {
+  "name": "isbn nospace",
+  "text": "ISBN:9780306406157",
+  "ids": [
+   "ISBN:9780306406157"
+  ]
+ },
+ {
+  "name": "isbn spaces",
+  "text": "ISBN 978 0 306 40615 7",
+  "ids": [
+   "ISBN:9780306406157"
+  ]
+ },
+ {
+  "name": "isbn then edition",
+  "text": "ISBN 978-0-306-40615-7 2nd ed.",
+  "ids": [
+   "ISBN:9780306406157"
+  ]
+ },
+ {
+  "name": "isbn pair",
+  "text": "ISBN 978-0-306-40615-7 (hbk); 0-306-40615-2",
+  "ids": [
+   "ISBN:9780306406157",
+   "ISBN:0306406152"
+  ]
+ },
+ {
+  "name": "isbn typographic",
+  "text": "ISBN 978–0–306–40615–7",
+  "ids": [
+   "ISBN:9780306406157"
+  ]
+ },
+ {
+  "name": "isbn bare 13",
+  "text": "Springer, 9780306406157.",
+  "ids": [
+   "ISBN:9780306406157"
+  ]
+ },
+ {
+  "name": "isbn hyphen 10",
+  "text": "Plenum Press, 0-306-40615-2.",
+  "ids": [
+   "ISBN:0306406152"
+  ]
+ },
+ {
+  "name": "isbn in doi not read",
+  "text": "10.1007/978-0-306-40615-7",
+  "ids": [
+   "DOI:10.1007/978-0-306-40615-7"
+  ]
+ },
+ {
+  "name": "isbn in url not read",
+  "text": "https://example.org/book/9780306406157",
+  "ids": []
+ },
+ {
+  "name": "mixed list",
+  "text": "10.1136/bmj.n71\nPMID: 32939066\nPMC8005924\nISBN 978-0-306-40615-7",
+  "ids": [
+   "DOI:10.1136/bmj.n71",
+   "PMID:32939066",
+   "PMCID:PMC8005924",
+   "ISBN:9780306406157"
+  ]
+ },
+ {
+  "name": "loose vancouver",
+  "text": "1. Smith JA, Jones B. Consent in autopsy practice. J Forensic Sci. 2019;64(2):300-305.",
+  "ids": [],
+  "loose": [
+   "Smith JA, Jones B. Consent in autopsy practice. J Forensic Sci. 2019;64(2):300-305."
+  ]
+ },
+ {
+  "name": "loose harvard",
+  "text": "Popescu, A. and Ionescu, B. (2018) Medicina legala. Bucuresti: Editura Medicala.",
+  "ids": [],
+  "loose": [
+   "Popescu, A. and Ionescu, B. (2018) Medicina legala. Bucuresti: Editura Medicala."
+  ]
+ },
+ {
+  "name": "loose among",
+  "text": "Watson, J.D. (1953) Nucleic acids. Nature. https://doi.org/10.1038/171737a0\nSmith, J. (2001) A book without identifier. London: Press.",
+  "ids": [
+   "DOI:10.1038/171737a0"
+  ],
+  "loose": [
+   "Smith, J. (2001) A book without identifier. London: Press."
+  ]
+ },
+ {
+  "name": "loose org",
+  "text": "World Health Organization (2020) Global health estimates. Geneva: WHO.",
+  "ids": [],
+  "loose": [
+   "World Health Organization (2020) Global health estimates. Geneva: WHO."
+  ]
+ },
+ {
+  "name": "doi on own line not loose",
+  "text": "Smith JA. A title of some length. J Test. 2019;1:2.\ndoi: 10.1136/bmj.n71",
+  "ids": [
+   "DOI:10.1136/bmj.n71"
+  ],
+  "loose": []
+ },
+ {
+  "name": "heading not loose",
+  "text": "Alte informații\nReferences\nBibliografie selectivă din 2020",
+  "ids": [],
+  "loose": []
+ },
+ {
+  "name": "paragraph not loose",
+  "text": "In 2020 the committee reviewed the data and concluded that no further action was needed for the study.",
+  "ids": [],
+  "loose": []
+ },
+ {
+  "name": "sentence with year not loose",
+  "text": "The method was introduced in 1987 and has been widely used since then in clinical research.",
+  "ids": [],
+  "loose": []
+ },
+ {
+  "name": "pubmed colon tag",
+  "text": "[DOI: 10.1136/bmj.n71] [PubMed: 33782057]",
+  "ids": [
+   "DOI:10.1136/bmj.n71",
+   "PMID:33782057"
+  ]
+ },
+ {
+  "name": "glued publisher button",
+  "text": "10.1016/j.amjmed.2020.01.001Get rights and content",
+  "ids": [
+   "DOI:10.1016/j.amjmed.2020.01.001"
+  ]
+ },
+ {
+  "name": "glued Crossref label",
+  "text": "10.1136/bmj.n71CrossRef",
+  "ids": [
+   "DOI:10.1136/bmj.n71"
+  ]
+ }
+]

@@ -95,7 +95,7 @@ body {
   font-weight: 500;
   cursor: pointer;
 }
-.search-btn:hover { background: var(--instantcite-accent-hover); }
+.search-btn:hover { background: #066a8a; }
 
 .advanced-toggle {
   padding: 8px 12px;
@@ -411,7 +411,7 @@ button {
 
 .result-meta {
   font-size: 12px;
-  color: #888;
+  color: #5f6368;
   margin-bottom: 5px;
 }
 
@@ -429,8 +429,8 @@ button {
   font-weight: 500;
 }
 
-.badge-citations { background: #e3f2fd; color: #1976d2; }
-.badge-oa { background: #e8f5e9; color: #388e3c; }
+.badge-citations { background: #e3f2fd; color: #1565c0; }
+.badge-oa { background: #e8f5e9; color: #2b7130; }
 .badge-pdf { background: var(--instantcite-accent-softer); color: var(--instantcite-accent-text); }
 .badge-book { background: #f3e5f5; color: #7b1fa2; }
 .badge-case { background: #eef8fc; color: var(--instantcite-accent-text); font-weight: 600; }
@@ -439,14 +439,14 @@ button {
 
 .result-identifiers {
   font-size: 11px;
-  color: #999;
+  color: #666;
   margin-bottom: 6px;
   font-family: monospace;
 }
 
 .result-sources {
   font-size: 11px;
-  color: #aaa;
+  color: #666;
   margin-bottom: 5px;
 }
 
@@ -565,7 +565,7 @@ button {
 .empty-state {
   text-align: center;
   padding: 50px 20px;
-  color: #999;
+  color: #666;
 }
 
 .empty-icon {
@@ -649,7 +649,7 @@ button {
 
 .existing-item-card .result-authors {
   grid-column: 2;
-  font-size: 10px;
+  font-size: 11px;
   line-height: 1.15;
   margin-bottom: 0;
   white-space: nowrap;
@@ -666,7 +666,7 @@ button {
   overflow: hidden;
   white-space: nowrap;
   margin: 1px 0 0;
-  font-size: 10px;
+  font-size: 11px;
 }
 
 .existing-item-card .citation-field-row {
@@ -675,7 +675,7 @@ button {
 }
 
 .existing-item-card .citation-field-label {
-  font-size: 9px;
+  font-size: 11px;
   line-height: 1.1;
   padding-right: 2px;
 }
@@ -700,7 +700,7 @@ button {
 .existing-item-card .action-btn {
   padding: 2px 5px;
   border-radius: 3px;
-  font-size: 10px;
+  font-size: 11px;
 }
 
 .existing-item-card .result-abstract,
@@ -735,7 +735,7 @@ button {
 }
 
 .citation-field-label {
-  color: #888;
+  color: #5f6368;
   font-weight: 500;
   padding-right: 10px;
   white-space: nowrap;
@@ -903,7 +903,7 @@ button {
 
 .edit-modal-hint {
   font-size: 11px;
-  color: #999;
+  color: #666;
   margin-top: 3px;
   font-style: italic;
 }
@@ -953,7 +953,7 @@ button {
 
 .settings-description {
   font-size: 12px;
-  color: #888;
+  color: #5f6368;
   margin-bottom: 8px;
 }
 
@@ -1035,7 +1035,7 @@ button {
 
 .settings-unit {
   font-size: 12px;
-  color: #888;
+  color: #5f6368;
 }
 
 .settings-select {
@@ -1149,8 +1149,8 @@ button {
 }
 
 .citation-details-hint {
-  font-size: 10px;
-  color: #888;
+  font-size: 11px;
+  color: #5f6368;
 }
 
 .citation-details-list {
@@ -1169,8 +1169,9 @@ button {
 }
 
 .citation-detail-title {
-  flex: 0 0 150px;
-  font-size: 10px;
+  flex: 1 1 150px;
+  min-width: 56px;
+  font-size: 11px;
   font-weight: 500;
   color: #333;
   line-height: 1.1;
@@ -1209,8 +1210,8 @@ button {
 }
 
 .citation-detail-label {
-  font-size: 9px;
-  color: #888;
+  font-size: 11px;
+  color: #5f6368;
   white-space: nowrap;
 }
 
@@ -1220,7 +1221,7 @@ button {
   padding: 2px 4px;
   border: 1px solid #ddd;
   border-radius: 4px;
-  font-size: 10px;
+  font-size: 11px;
   background: #fff;
   color: #222;
   color-scheme: light;
@@ -1242,7 +1243,7 @@ button {
   padding: 2px 4px;
   border: 1px solid #ddd;
   border-radius: 4px;
-  font-size: 10px;
+  font-size: 11px;
   background-color: #fff !important;
   color: #222 !important;
   color-scheme: light;
@@ -1261,7 +1262,7 @@ button {
   display: flex;
   align-items: center;
   gap: 2px;
-  font-size: 10px;
+  font-size: 11px;
   color: #666;
   white-space: nowrap;
 }
@@ -1270,4 +1271,219 @@ button {
   width: 12px;
   height: 12px;
   accent-color: var(--instantcite-accent);
+}
+
+/* === The interface of 0.7.0 === */
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.document-chip {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 8px;
+  border: 2px solid var(--instantcite-accent-border);
+  border-radius: 6px;
+  font-size: 12px;
+  color: var(--instantcite-accent-text);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.document-chip[hidden] { display: none; }
+.document-chip:has(input:checked) { background: var(--instantcite-accent-soft); border-color: var(--instantcite-accent); }
+.document-chip:has(input:disabled) { color: #5f6368; cursor: default; }
+.document-chip input { accent-color: var(--instantcite-accent); }
+#document-status { font-weight: 600; }
+
+/* Which sources are still out is said here: two lines at most, the rest on hover */
+.results-header { gap: 8px; flex-shrink: 0; }
+.results-count {
+  flex: 1;
+  min-width: 0;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.sort-group { flex-shrink: 0; }
+
+/* Where the keyboard is */
+.result-card:has(> .result-checkbox:focus-visible),
+.citation-detail-row:focus-within {
+  outline: 2px solid var(--instantcite-accent);
+  outline-offset: -2px;
+}
+
+.key-hint { font-size: 11px; color: #5f6368; }
+@media (max-width: 1000px) {
+  .key-hint { display: none; }
+}
+
+.citation-details-header { gap: 8px; }
+.citation-details-header .citation-details-hint { margin-left: auto; }
+.citation-details-header .footer-btn { padding: 2px 10px; font-size: 11px; }
+
+.citation-detail-row .citation-detail-field,
+.citation-detail-row .citation-detail-suppress,
+.citation-detail-move { flex: none; }
+
+.citation-detail-move {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 1px solid #ccc;
+  border-radius: 4px;
+  background: #fff;
+  color: #444;
+  font-size: 9px;
+  cursor: pointer;
+}
+.citation-detail-move[aria-disabled="true"] { opacity: .35; cursor: default; }
+
+#shortcut-help {
+  position: fixed;
+  right: 12px;
+  bottom: 62px;
+  max-width: calc(100% - 24px);
+  max-height: calc(100% - 80px);
+  overflow: auto;
+  z-index: 900;
+  padding: 10px 14px;
+  background: #fff;
+  color: #222;
+  border: 1px solid var(--instantcite-accent);
+  border-radius: 8px;
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.25);
+  font-size: 12px;
+}
+#shortcut-help th { text-align: left; padding: 1px 12px 1px 0; white-space: nowrap; }
+#shortcut-help button { margin-top: 8px; }
+
+@media (min-height: 700px) {
+  .citation-details-panel { max-height: 150px; }
+}
+
+/* A low window: one row of tabs and tighter cards, so that a whole result stays on the screen */
+@media (max-height: 700px) {
+  .dialog-header { padding: 4px 16px; }
+  .dialog-body { padding: 6px 16px; }
+  .dialog-footer { padding: 6px 16px; }
+  .search-box { margin-bottom: 4px; }
+  .search-section { min-height: 72px; }
+  .source-tabs { flex-wrap: nowrap; overflow-x: auto; flex-shrink: 0; margin-bottom: 4px; scrollbar-width: thin; }
+  .source-tabs .tab { flex-shrink: 0; white-space: nowrap; }
+  .results-header { padding: 2px 0; margin-bottom: 4px; }
+  .results-container { min-height: 150px; }
+  .result-card { padding: 5px 8px; margin-bottom: 4px; }
+  .result-title, .result-authors, .result-meta, .result-badges, .result-identifiers, .result-sources { margin-bottom: 1px; }
+  .result-badge { padding: 1px 7px; }
+  .action-btn { padding: 2px 8px; }
+  .citation-details-panel { max-height: 80px; }
+}
+
+/* ---- list mode (bulk-panel.ts) ---- */
+.dialog.bulk-mode .source-tabs,
+.dialog.bulk-mode .filters,
+.dialog.bulk-mode .year-filters,
+.dialog.bulk-mode .results-header,
+.dialog.bulk-mode .advanced-panel,
+.dialog.bulk-mode #results-container,
+#bulk-panel[hidden],
+#bulk-panel [hidden] {
+  display: none !important;
+}
+#bulk-panel {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  gap: 6px;
+  padding: 6px 0;
+  font-size: 12px;
+}
+.bulk-summary,
+.bulk-actions,
+.bulk-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.bulk-count,
+.bulk-tool {
+  border: 1px solid var(--instantcite-accent-border);
+  border-radius: 10px;
+  background: var(--instantcite-accent-softer);
+  color: var(--instantcite-accent-text);
+  font-size: 11px;
+  padding: 2px 8px;
+  cursor: pointer;
+}
+.bulk-count[aria-pressed="true"] {
+  background: var(--instantcite-accent);
+  color: #fff;
+}
+.bulk-note:empty {
+  display: none;
+}
+.bulk-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+.bulk-row {
+  padding: 4px 2px;
+  border-bottom: 1px solid var(--instantcite-accent-border);
+}
+.bulk-row:focus-within {
+  outline: 2px solid var(--instantcite-accent);
+  outline-offset: -2px;
+}
+.bulk-main {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+.bulk-number {
+  min-width: 2.5em;
+  text-align: right;
+  opacity: 0.65;
+}
+.bulk-state {
+  min-width: 8.5em;
+  white-space: nowrap;
+}
+.bulk-title {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bulk-cited {
+  font-size: 10px;
+  color: var(--instantcite-accent-text);
+  white-space: nowrap;
+}
+.bulk-detail,
+.bulk-choices,
+.bulk-tools {
+  margin: 2px 0 0 4.5em;
+  font-size: 11px;
+}
+.bulk-detail {
+  opacity: 0.65;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bulk-choice {
+  display: flex;
+  gap: 4px;
+  padding: 2px 0;
 }

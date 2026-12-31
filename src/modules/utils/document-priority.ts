@@ -1,4 +1,8 @@
 import type { PaperResult } from "../api/types";
+import type { CitedWork, DocumentContext } from "../contracts";
+import { isExactMatch } from "./match";
+import { detectQueryType } from "./query-detector";
+import { identifiersFromURL } from "./url-identifiers";
 
 export function getPaperZoteroItemId(paper: PaperResult): number | null {
   const raw = (paper as any)._zoteroItemId;
@@ -10,79 +14,69 @@ export function getPaperZoteroItemId(paper: PaperResult): number | null {
  * Provenance tiers, lowest first. This is a hard ordering: a result from a
  * lower tier always outranks one from a higher tier, no matter its relevance
  * score. Relevance only decides the order *inside* a tier.
- *
- * The library tier used to be expressed as a +50 relevance bonus, which is not
- * an ordering at all — a well-matching CrossRef hit (title + phrase + citation
- * bonuses) easily outscored a library item whose title only partly matched, so
- * papers the user already owns dropped below internet noise.
  */
-export const TIER_DOCUMENT = 0;
-export const TIER_LIBRARY = 1;
-export const TIER_EXTERNAL = 2;
+enum Tier { Exact, Document, Library, External }
 
-export function getProvenanceTier(paper: PaperResult, documentItemIds?: Set<number>): number {
-  const id = getPaperZoteroItemId(paper);
-  if (id && documentItemIds?.has(id)) return TIER_DOCUMENT;
-  if (id || paper.sources.includes("Zotero")) return TIER_LIBRARY;
-  return TIER_EXTERNAL;
-}
+/** Scores this close say nothing about which work is meant (a word of the query in the title weighs more) */
+const CLOSE_SCORES = 10;
 
 /**
- * Order results as: cited in the current document → in the local library →
- * everything else. Stable, so whatever ranking produced `papers` survives
- * within each tier.
+ * Order results as: carrying the identifier searched for → cited in the current
+ * document → in the local library → everything else. Stable, so whatever
+ * ranking produced `papers` survives within each tier; only among cited works
+ * that are about equally relevant do the recent and the often cited come first.
  */
 export function sortByProvenance<T extends PaperResult>(
   papers: T[],
-  documentItemIds?: Set<number>,
+  context?: DocumentContext | Set<number>,
+  isExact?: (paper: PaperResult) => boolean,
 ): T[] {
-  return papers
-    .map((paper, index) => ({ paper, index }))
-    .sort((a, b) => {
-      const tierDiff = getProvenanceTier(a.paper, documentItemIds)
-        - getProvenanceTier(b.paper, documentItemIds);
-      return tierDiff !== 0 ? tierDiff : a.index - b.index;
-    })
-    .map(({ paper }) => paper);
+  const works = new Map<T, CitedWork>();
+  const tierOf = (paper: T): Tier => {
+    const id = getPaperZoteroItemId(paper);
+    const work = context && "find" in context ? context.find(paper) : undefined;
+    if (work) works.set(paper, work);
+    if (isExact?.(paper)) return Tier.Exact;
+    if (work || (id && context instanceof Set && context.has(id))) return Tier.Document;
+    return id || paper.sources.includes("Zotero") ? Tier.Library : Tier.External;
+  };
+  const tiers: T[][] = [[], [], [], []];
+  for (const paper of papers) tiers[tierOf(paper)].push(paper);
+  const last = Math.max(1, ...[...works.values()].map(w => w.lastIndex));
+  // Cited twice as often weighs as much as half of the document
+  tiers[Tier.Document] = byUse(tiers[Tier.Document], paper => {
+    const work = works.get(paper);
+    return work ? work.lastIndex / last + Math.log2(Math.max(1, work.count)) / 2 : 0;
+  });
+  return tiers.flat();
 }
 
-export function sortItemIdsByDocumentPriority(
-  itemIds: number[],
-  documentItemIds?: Set<number>,
-): number[] {
-  if (!documentItemIds || documentItemIds.size === 0) return itemIds;
-  return itemIds
-    .map((id, index) => ({ id, index }))
-    .sort((a, b) => {
-      const aInDoc = documentItemIds.has(a.id) ? 1 : 0;
-      const bInDoc = documentItemIds.has(b.id) ? 1 : 0;
-      if (aInDoc !== bInDoc) return bInDoc - aInDoc;
-      return a.index - b.index;
-    })
-    .map(({ id }) => id);
+/** Only a list that is in the order of relevance is touched: not one sorted by year, nor one without scores */
+function byUse<T extends PaperResult>(papers: T[], use: (paper: T) => number): T[] {
+  const scores = papers.map(p => p.relevanceScore);
+  if (scores.some((s, i) => s === undefined || (i > 0 && s > scores[i - 1]!))) return papers;
+  const groups: T[][] = [];
+  for (const paper of papers) {
+    const group = groups[groups.length - 1];
+    if (group && group[0].relevanceScore! - paper.relevanceScore! <= CLOSE_SCORES) group.push(paper);
+    else groups.push([paper]);
+  }
+  return groups.flatMap(group => group.sort((a, b) => use(b) - use(a)));
 }
 
-export function extractDocumentItemIds(citationsByItemID: unknown): Set<number> {
-  if (!citationsByItemID) return new Set();
-
-  const rawIds = citationsByItemID instanceof Map
-    ? Array.from(citationsByItemID.keys())
-    : Object.keys(citationsByItemID as Record<string, unknown>);
-
-  return new Set(
-    rawIds
-      // Number, not parseInt: "12AB/x" is a reference embedded in the document, not item 12
-      .map(id => Number(id))
-      .filter(id => Number.isFinite(id) && id > 0),
-  );
-}
-
-export function extractCitationItemIds(citationItems: unknown): Set<number> {
-  if (!Array.isArray(citationItems)) return new Set();
-  return new Set(
-    citationItems
-      .map((item: any) => item?.id ?? item?.itemID)
-      .map(id => typeof id === "number" ? id : parseInt(String(id ?? ""), 10))
-      .filter(id => Number.isFinite(id) && id > 0),
-  );
+/** Tells which results carry exactly the identifier searched for; undefined when the text is not one */
+export function exactMatcher(query: string): ((paper: PaperResult) => boolean) | undefined {
+  let { type, value } = detectQueryType(query);
+  if (type === "URL") {
+    const { doi, pmid, openalexId } = identifiersFromURL(value);
+    if (doi) [type, value] = ["DOI", doi];
+    else if (pmid) [type, value] = ["PMID", pmid];
+    else if (openalexId) [type, value] = ["OPENALEX_ID", openalexId];
+  }
+  if (type === "DOI" || type === "PMID" || type === "ISBN") {
+    const kind = type;
+    return p => isExactMatch(p, kind, value);
+  }
+  if (type === "OPENALEX_ID") return p => p.openalexId?.toLowerCase() === value.toLowerCase();
+  return undefined;
 }

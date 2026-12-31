@@ -42,7 +42,7 @@ describe("citation-dialog-reset", () => {
     expect(results.textContent).toBe("");
     expect(searchInput.value).toBe("");
     expect(resultsCount.textContent).toBe("");
-    expect(citeButton.textContent).toBe("Cite Selected");
+    expect(citeButton.textContent).toBe("Insert (Shift+Enter)");
     expect(citeButton.style.pointerEvents).toBe("");
     expect(citeButton.style.color).toBe("");
     expect(updateSourceTabs).toHaveBeenCalledWith(doc, {}, 0);

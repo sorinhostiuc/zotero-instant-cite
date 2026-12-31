@@ -13,7 +13,7 @@ export interface UrlIdentifiers {
 // (".../10.3389/fmed.2021.612345/full"); those segments are never part of it.
 const VIEW_SUFFIX = /\/(?:full|abstract|pdf|epdf|pdfdirect|pdfft|html|fulltext|full-text|summary|meta|references|figures|tables|suppl|supplementary|info|metrics|citations|authors|reader|epub|issuetoc|toc)$/i;
 
-function cleanDoiCandidate(raw: string): string {
+export function cleanDoiCandidate(raw: string): string {
   let doi = trimDoiTail(raw);
   let previous = "";
   while (previous !== doi) {
