@@ -141,6 +141,43 @@ describe("AutoUpdate for one item", () => {
     }
   });
 
+  it.each([
+    ["Sepsis", "Sepsis in marathon runners", false],
+    ["Law", "Outlaw heroes", false],
+    ["Sepsis", "Sepsis", true],
+    ["Law &amp; ethics", "Law and Ethics", true],
+    ["Post-mortem changes", "Postmortem changes", true],
+    ["Sepsis in marathon runners", "Sepsis in marathon runners: a cohort study", true],
+  ])("silent, under one DOI: %s / %s, written: %s", async (mine, theirs, written) => {
+    const item = add({ title: mine, DOI: "10.1000/a", date: "2020" });
+    answer(paper({ title: theirs, doi: "10.1000/a", volume: "7", sources: ["CrossRef"], statedType: "journalArticle" }));
+    await run(paper({ title: mine, doi: "10.1000/a", _zoteroItemId: item.id, sources: ["Zotero"] }), "silent");
+    expect(item.fields.volume ?? "").toBe(written ? "7" : "");
+  });
+
+  it.each([
+    ["Medical law and ethics", "Medical law and ethics: principles and practice", true],
+    ["Pathology", "Pathology: a modern introduction", false],
+    ["Pathology", "Forensic Pathology", false],
+    ["Medical law", "Bone density of saints", false],
+  ])("finds a book by its ISBN with hyphens: %s / %s, written: %s", async (mine, theirs, written) => {
+    const item = make({ title: mine, ISBN: "978-0-306-40615-7", date: "2020" }, [{ firstName: "Ana", lastName: "Ionescu" }], 1, "book");
+    library.push(item); m.find.mockResolvedValue(item);
+    answer(paper({ title: theirs, isbn: "9780306406157", itemType: "book", publisher: "Oxford", place: "Oxford", sources: ["OpenLibrary"], statedType: "book" }));
+    await run(paper({ title: mine, isbn: "978-0-306-40615-7", itemType: "book", _zoteroItemId: item.id, sources: ["Zotero"] }), "silent");
+    expect(item.fields.place ?? "").toBe(written ? "Oxford" : "");
+  });
+
+  it("asks for each book when the field holds two ISBNs", async () => {
+    const isbn = "978-0-306-40615-7 0-19-852663-6";
+    const item = make({ title: "Medical law and ethics", ISBN: isbn, date: "2020" }, [{ firstName: "Ana", lastName: "Ionescu" }], 1, "book");
+    library.push(item); m.find.mockResolvedValue(item);
+    answer(paper({ title: "Medical law and ethics", isbn: "9780198526636", itemType: "book", place: "Oxford", sources: ["OpenLibrary"], statedType: "book" }));
+    await run(paper({ title: "Medical law and ethics", isbn, itemType: "book", _zoteroItemId: item.id, sources: ["Zotero"] }), "silent");
+    expect(m.search.mock.calls.map(([asked]: any) => asked.query)).toEqual(expect.arrayContaining(["978-0-306-40615-7", "0-19-852663-6"]));
+    expect(item.fields.place).toBe("Oxford");
+  });
+
   it("judges the record by the item, not by a search card that already absorbed it", async () => {
     const item = add({ DOI: "10.1000/a" });
     const own = paper({ doi: "10.1000/a", _zoteroItemId: item.id, sources: ["Zotero"] });

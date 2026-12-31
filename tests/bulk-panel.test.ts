@@ -87,6 +87,23 @@ const key = (el: Element | Window, name: string) => {
   return e;
 };
 
+describe("a page after an identifier that opens the list", () => {
+  const given = async (start: () => void) => {
+    const pages: any[] = [], select = host.select;
+    host.select = (p, on, page) => { pages.push([on, page]); select(p, on); };
+    state.online = { PMC7654321: [paper("10.1/a", { pmcid: "PMC7654321" } as any)], PMC7654322: [paper("10.1/b", { pmcid: "PMC7654322" } as any)] };
+    start();
+    await tick(); await tick();
+    return pages;
+  };
+  it("goes with a pasted PMCID", async () => expect(await given(() => paste("PMC7654321 p. 45"))).toEqual([[true, "45"]]));
+  it("goes with a typed PMCID", async () => expect(await given(() => panel.takeQuery("PMC7654321", "45"))).toEqual([[true, "45"]]));
+  it("goes to none of several", async () => {
+    const pages = await given(() => paste("PMC7654321, PMC7654322 p. 45"));
+    expect(pages).toEqual([[true, undefined], [true, undefined]]);
+  });
+});
+
 describe("list mode", () => {
   it.each(["Informed consent in autopsy", "10.1000/abc", "https://doi.org/10.1000/abc", "ISBN 978-0-306-40615-7",
     "Smith JA, Jones B. A title of a study. J Test. 2019;1(2):3-4."])("leaves an ordinary paste alone: %s", (text) => {

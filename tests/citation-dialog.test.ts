@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { JSDOM } from "jsdom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const state = vi.hoisted(() => ({ papers: [] as any[], added: [] as any[], intercept: true, merge: null as any }));
+const state = vi.hoisted(() => ({ papers: [] as any[], added: [] as any[], intercept: true, merge: null as any, filtersOpen: false }));
 
 vi.mock("../src/modules/search-orchestrator", () => ({
   orchestrateSearch: vi.fn(async () => ({
@@ -25,8 +25,8 @@ vi.mock("../src/modules/dedup-dialog", () => ({ openMergeDialog: vi.fn((_doc: an
 vi.mock("../src/modules/preferences", async (original) => ({
   ...(await original<any>()),
   isInterceptCitations: () => state.intercept,
-  getPref: (name: string) => (name === "sources" ? "" : 1),
-  setPref: vi.fn(),
+  getPref: (name: string) => (name === "sources" ? "" : name === "filtersOpen" ? state.filtersOpen : 1),
+  setPref: (name: string, value: any) => { if (name === "filtersOpen") state.filtersOpen = value; },
   getDisabledSources: () => [],
   setDisabledSources: vi.fn(),
   getDefaultSort: () => "relevance",
@@ -122,7 +122,7 @@ const embedded = (n: string) => ({
 const clone = (v: any) => JSON.parse(JSON.stringify(v));
 
 beforeEach(() => {
-  windows = []; state.papers = []; state.added = []; state.intercept = true; state.merge = null;
+  windows = []; state.filtersOpen = false; state.papers = []; state.added = []; state.intercept = true; state.merge = null;
   native = vi.fn(async () => {});
   function Interface() {}
   Interface.prototype.addCitation = vi.fn(async () => {});
@@ -1721,5 +1721,278 @@ describe("What the dialog shows and says", () => {
     expect([...card.querySelectorAll(".result-badge")].map(b => b.textContent)).toEqual(["Report"]);
     expect(box(card).getAttribute("aria-label")).toBe("Select: Alpha");
     expect(status(doc)).toBe("2 results");
+  });
+});
+
+describe("A page typed after the search", () => {
+  const A = { id: "crossref:a", title: "Alpha", doi: "10.1234/abc" }, B = { id: "crossref:b", title: "Beta", doi: "10.1234/abd" };
+  const field = (doc: Document) => doc.getElementById("search-input") as HTMLInputElement;
+  const chip = (doc: Document) => doc.getElementById("page-chip")!;
+  const pages = (doc: Document) => rows(doc).map(r => (r.querySelector(".locator-input") as HTMLInputElement).value);
+  const insert = async (doc: Document) => {
+    field(doc).dispatchEvent(new (doc.defaultView as any).KeyboardEvent("keydown", { key: "Enter", shiftKey: true, bubbles: true, cancelable: true }));
+    await tick();
+  };
+  /** As the browser reports it: over the whole text or in a part of it */
+  function enter(doc: Document, value: string, inputType = "insertText", whole = false) {
+    const input = field(doc), E = (doc.defaultView as any).InputEvent;
+    input.setSelectionRange(whole ? 0 : input.value.length, input.value.length);
+    input.dispatchEvent(new E("beforeinput", { bubbles: true, inputType }));
+    input.value = value;
+    input.dispatchEvent(new E("input", { bubbles: true, inputType }));
+  }
+
+  it("is not searched for, goes to the reference found and into the citation", async () => {
+    const { doc, io } = await open([]);
+    enter(doc, "pop alpha p. 45");
+    expect(chip(doc).textContent).toBe("Page 45: for the next reference you choose");
+    await search(doc, [A], "pop alpha p. 45");
+    expect(vi.mocked(orchestrateSearch).mock.calls.at(-1)![0].query).toBe("pop alpha");
+    expect(pages(doc)).toEqual(["45"]);
+    expect(chip(doc).hidden).toBe(true);
+    await insert(doc);
+    expect(io.citation.citationItems[0]).toMatchObject({ locator: "45", label: "page" });
+  });
+
+  it("goes to one reference only: the first chosen, and to another when that is unticked", async () => {
+    const { doc } = await open([]);
+    enter(doc, "pop p. 45");
+    const [a, b] = await search(doc, [A, B], "pop p. 45");
+    box(a).click(); box(b).click();
+    expect(pages(doc)).toEqual(["45", ""]);
+    box(a).click(); box(b).click(); box(b).click();
+    expect(pages(doc)).toEqual(["45"]);
+  });
+
+  it("follows the text at Enter or at insertion, never while it is being erased", async () => {
+    const { doc, io } = await open([]);
+    await search(doc, [A], "alpha");
+    enter(doc, "alpha p. 45");
+    expect(pages(doc)).toEqual([""]);
+    expect(chip(doc).textContent).toContain("Page 45: for \u201cAlpha");
+    await search(doc, [A], "alpha p. 45");
+    expect(pages(doc)).toEqual(["45"]);
+    for (const text of ["alpha p. 4", "alpha p. ", "alpha", "alp"]) enter(doc, text, "deleteContentBackward");
+    expect(pages(doc)).toEqual(["45"]);
+    enter(doc, "alpha p. 47");
+    await insert(doc);
+    expect(io.citation.citationItems[0]).toMatchObject({ locator: "47" });
+  });
+
+  it("stays with its reference when the next search replaces the text, also through the same words", async () => {
+    const { doc } = await open([]);
+    enter(doc, "alpha p. 45");
+    await search(doc, [A], "alpha p. 45");
+    enter(doc, "alpha", "insertText", true);
+    enter(doc, "alpha beta p. 7");
+    await search(doc, [B], "alpha beta p. 7");
+    expect(pages(doc)).toEqual(["45", "7"]);
+  });
+
+  it.each([true, false])("another page for another result of the same search: each keeps its own (Enter between: %s)", async again => {
+    const { doc, io } = await open([]);
+    enter(doc, "pop p. 45");
+    let [a, b] = await search(doc, [A, B], "pop p. 45");
+    box(a).click();
+    enter(doc, "pop p. 12");
+    if (again) [a, b] = await search(doc, [A, B], "pop p. 12");
+    else field(doc).dispatchEvent(new (doc.defaultView as any).Event("change", { bubbles: true }));
+    expect(pages(doc)).toEqual(["12"]);
+    box(b).click();
+    expect(pages(doc)).toEqual(["45", "12"]);
+    await insert(doc);
+    expect(io.citation.citationItems.map((i: any) => i.locator)).toEqual(["45", "12"]);
+  });
+
+  it.each([
+    ["10.1234/abc p. 3", "10.1234/abc p. 3", "3"],
+    ["https://doi.org/10.1234/abc pp. 3-5", "10.1234/abc pp. 3-5", "3-5"],
+    ["Pop A. Alpha. J 2018;3:45. doi:10.1234/abc", "10.1234/abc", ""],
+  ])("a real paste in the empty field: %s", async (text, left, page) => {
+    const { doc, io } = await open([]);
+    state.papers = [{ authors: [], year: 2020, isOpenAccess: false, sources: ["CrossRef"], ...A }] as any;
+    const e = new (doc.defaultView as any).Event("paste", { bubbles: true, cancelable: true });
+    e.clipboardData = { getData: (type: string) => type === "text/plain" ? text : "" };
+    field(doc).dispatchEvent(e);
+    await tick(); await tick();
+    expect(field(doc).value).toBe(left);
+    expect(vi.mocked(orchestrateSearch).mock.calls.at(-1)![0].query).toBe("10.1234/abc");
+    expect(pages(doc)).toEqual([page]);
+    await insert(doc);
+    expect(io.citation.citationItems[0].locator ?? "").toBe(page);
+  });
+
+  const ISBN = ["9783161484100 p. 45", "978-3-16-148410-0 p. 45", "ISBN 978-3-16-148410-0 p. 45", "ISBN-13: 978-3-16-148410-0 p. 45", "978 3 16 148410 0, pag. 45"];
+  it.each(ISBN.flatMap(text => [[text, true], [text, false]] as const))("goes with an ISBN: %s, pasted: %s", async (text, pasted) => {
+    const { doc, io } = await open([]);
+    const book = { id: "ol:a", title: "Alpha", isbn: "9783161484100", itemType: "book" };
+    if (pasted) {
+      state.papers = [{ authors: [], year: 2020, isOpenAccess: false, sources: ["OpenLibrary"], ...book }] as any;
+      const e = new (doc.defaultView as any).Event("paste", { bubbles: true, cancelable: true });
+      e.clipboardData = { getData: (type: string) => type === "text/plain" ? text : "" };
+      field(doc).dispatchEvent(e);
+      if (!e.defaultPrevented) { enter(doc, text, "insertFromPaste", true); (doc.getElementById("search-btn") as any).click(); }
+      await tick(); await tick();
+    } else {
+      enter(doc, text);
+      await search(doc, [book], text);
+    }
+    expect(pages(doc)).toEqual(["45"]);
+    await insert(doc);
+    expect(io.citation.citationItems[0]).toMatchObject({ locator: "45", label: "page" });
+  });
+
+  it("Enter opens the list for typed identifiers, and does not also press the button focused in it", async () => {
+    const { doc } = await open([]);
+    enter(doc, "10.1234/abc 10.1234/abd");
+    const press = (el: Element, repeat = false) => {
+      const e = new (doc.defaultView as any).KeyboardEvent("keydown", { key: "Enter", repeat, bubbles: true, cancelable: true });
+      el.dispatchEvent(e);
+      return e.defaultPrevented;
+    };
+    expect(press(field(doc))).toBe(true);
+    expect((doc.getElementById("bulk-panel") as any).hidden).toBe(false);
+    expect(doc.activeElement).not.toBe(field(doc));
+    expect(press(doc.activeElement!, true)).toBe(true);
+    expect(press(doc.activeElement!)).toBe(false);
+  });
+
+  it("goes to one reference when the text comes back to its first page", async () => {
+    const { doc } = await open([]);
+    const left = () => field(doc).dispatchEvent(new (doc.defaultView as any).Event("change", { bubbles: true }));
+    enter(doc, "pop p. 45");
+    const [a, b] = await search(doc, [A, B], "pop p. 45");
+    box(a).click();
+    enter(doc, "pop p. 12"); left();
+    expect(pages(doc)).toEqual(["12"]);
+    enter(doc, "pop p. 45"); left();
+    box(b).click();
+    expect(pages(doc)).toEqual(["45", ""]);
+    box(b).click(); enter(doc, "pop p. 12"); left(); enter(doc, "pop p. 45"); // not left: nothing follows the text yet
+    box(b).click();
+    expect(pages(doc)).toEqual(["45", ""]);
+    box(b).click(); enter(doc, "pop p. 7"); box(b).click();
+    expect(pages(doc)).toEqual(["45", "7"]);
+  });
+
+  it("stays with the first reference when it is erased for the second", async () => {
+    const { doc } = await open([]);
+    const left = () => field(doc).dispatchEvent(new (doc.defaultView as any).Event("change", { bubbles: true }));
+    enter(doc, "pop p. 45");
+    const [a, b] = await search(doc, [A, B], "pop p. 45");
+    box(a).click();
+    enter(doc, "pop", "deleteContentBackward"); left();
+    expect(pages(doc)).toEqual([""]);
+    box(b).click();
+    expect(pages(doc)).toEqual(["45", ""]);
+    left();
+    expect(pages(doc)).toEqual(["45", ""]);
+    box(b).click(); enter(doc, "pop p. 12"); left(); box(b).click();
+    expect(pages(doc)).toEqual(["45", "12"]);
+  });
+
+  it("stays with the first reference also when the field was not left before the second is ticked", async () => {
+    const { doc, io } = await open([]);
+    enter(doc, "pop p. 45");
+    const [a, b] = await search(doc, [{ ...A, _newId: 501 }, { ...B, _newId: 502 }], "pop p. 45");
+    box(a).click();
+    enter(doc, "pop", "deleteContentBackward");
+    box(b).click();
+    await insert(doc);
+    expect(io.citation.citationItems.map((i: any) => i.locator ?? "")).toEqual(["45", ""]);
+  });
+
+  it("is not made by shortening a pasted reference, but by typing over it", async () => {
+    const { doc } = await open([]);
+    const reference = "Pop A. Alpha. Springer, pp. 45-67.";
+    enter(doc, reference, "insertFromPaste", true);
+    for (let n = 1; n <= 6; n++) {
+      enter(doc, reference.slice(0, -n), "deleteContentBackward");
+      expect(chip(doc).hidden).toBe(true);
+    }
+    enter(doc, "Pop A. Alpha. Springer, pp. 47");
+    expect(chip(doc).textContent).toContain("Page 47");
+  });
+
+  it("is taken from a pasted DOI or a few pasted words, not from a reference whose full stop is erased", async () => {
+    const { doc } = await open([]);
+    enter(doc, "10.1234/abc p. 3", "insertFromPaste", true);
+    expect(chip(doc).textContent).toContain("Page 3");
+    enter(doc, "pop alpha p. 45", "insertFromPaste", true);
+    expect(chip(doc).textContent).toContain("Page 45");
+    enter(doc, "Pop A. Alpha. Springer, pp. 45-67.", "insertFromPaste", true);
+    enter(doc, "Pop A. Alpha. Springer, pp. 45-67", "deleteContentBackward");
+    expect(chip(doc).hidden).toBe(true);
+  });
+
+  it("does not overwrite a page typed in the list", async () => {
+    const { doc } = await open([]);
+    enter(doc, "alpha p. 45");
+    await search(doc, [A], "alpha p. 45");
+    type(rows(doc)[0].querySelector(".locator-input"), "99");
+    enter(doc, "alpha p. 46");
+    await search(doc, [A], "alpha p. 46");
+    expect(pages(doc)).toEqual(["99"]);
+  });
+
+  it("is not taken from a pasted reference, whose pages are those of the article", async () => {
+    const { doc } = await open([]);
+    enter(doc, "Pop, Alpha, Journal, pp. 45-52", "insertFromPaste");
+    expect(chip(doc).hidden).toBe(true);
+    await search(doc, [A], "Pop, Alpha, Journal, pp. 45-52");
+    expect(pages(doc)).toEqual([""]);
+    enter(doc, "Pop, Alpha, Journal, pp. 45-52 p. 47");
+    expect(chip(doc).textContent).toContain("47");
+  });
+
+  it("works after a DOI, and goes with it when the DOI is corrected", async () => {
+    const { doc } = await open([]);
+    enter(doc, "10.1234/abc p. 3");
+    await search(doc, [A], "10.1234/abc p. 3");
+    expect([field(doc).value, ...pages(doc)]).toEqual(["10.1234/abc p. 3", "3"]);
+    enter(doc, "10.1234/abd p. 3");
+    await search(doc, [B], "10.1234/abd p. 3");
+    expect(rows(doc)).toHaveLength(1);
+    expect(rows(doc)[0].textContent).toContain("Beta");
+    expect(pages(doc)).toEqual(["3"]);
+  });
+
+  it("leaves the pages of the citation being edited alone", async () => {
+    const { doc } = await open([{ id: 1, locator: "5", label: "page" }]);
+    enter(doc, "first p. 9");
+    await search(doc, [{ ...A, title: "First", _zoteroItemId: 1 }], "first p. 9");
+    expect(pages(doc)[0]).toBe("5");
+  });
+});
+
+describe("The folded filters", () => {
+  const button = (doc: Document) => doc.getElementById("filters-toggle")!;
+  const alt = (doc: Document) => doc.activeElement!.dispatchEvent(
+    new (doc.defaultView as any).KeyboardEvent("keydown", { key: "f", code: "KeyF", altKey: true, bubbles: true, cancelable: true }));
+
+  it("say what is on, open with Alt+F or a click, and stay as they were left", async () => {
+    const { doc } = await open([]);
+    const panel = doc.getElementById("filters-panel")!;
+    expect([panel.hidden, button(doc).textContent]).toEqual([true, "All sources \u25be"]);
+    alt(doc);
+    expect([panel.hidden, button(doc).getAttribute("aria-expanded"), state.filtersOpen]).toEqual([false, "true", true]);
+    expect(panel.contains(doc.activeElement)).toBe(true);
+    alt(doc);
+    expect([panel.hidden, doc.activeElement!.id, state.filtersOpen]).toEqual([true, "search-input", false]);
+    button(doc).click();
+    expect(panel.hidden).toBe(false);
+  });
+
+  it("name every limit that hides results", async () => {
+    const { doc } = await open([]);
+    (doc.getElementById("src-pubmed") as any).click();
+    expect(button(doc).textContent).toMatch(/^\d+ of \d+ sources/);
+    expect(button(doc).classList.contains("active")).toBe(false);
+    (doc.querySelector(".year-btn") as any).click();
+    (doc.getElementById("oa-filter") as any).click();
+    expect(button(doc).textContent).toContain("since " + new Date().getFullYear() + " \u00b7 open access");
+    expect(button(doc).classList.contains("active")).toBe(true);
+    type(doc.getElementById("adv-year"), "2015-2020");
+    expect(button(doc).textContent).toContain("2015\u20132020");
   });
 });

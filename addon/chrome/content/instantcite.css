@@ -1302,6 +1302,37 @@ button {
 .document-chip input { accent-color: var(--instantcite-accent); }
 #document-status { font-weight: 600; }
 
+/* The filters are folded behind one button, which names those in use */
+.source-row { display: flex; align-items: flex-start; gap: 8px; }
+.source-row .source-tabs { flex: 1; min-width: 0; }
+.filters-toggle {
+  flex: none;
+  padding: 5px 10px;
+  border: 1px solid #ccc;
+  border-radius: 6px;
+  background: #fff;
+  color: #444;
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.filters-toggle:hover { border-color: var(--instantcite-accent); }
+.filters-toggle.active { border-color: var(--instantcite-accent); background: var(--instantcite-accent-soft); color: #0b4f6c; font-weight: 600; }
+#filters-panel[hidden], .page-chip[hidden] { display: none; }
+.page-chip {
+  flex: 0 1 auto;
+  min-width: 90px;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 2px 8px;
+  border-radius: 10px;
+  background: var(--instantcite-accent-soft);
+  color: #0b4f6c;
+  font-size: 12px;
+}
+
 /* Which sources are still out is said here: two lines at most, the rest on hover */
 .results-header { gap: 8px; flex-shrink: 0; }
 .results-count {
@@ -1324,6 +1355,11 @@ button {
 .key-hint { font-size: 11px; color: #5f6368; }
 @media (max-width: 1000px) {
   .key-hint { display: none; }
+}
+/* A narrow window: the buttons go under the search field */
+@media (max-width: 640px) {
+  .search-box { flex-wrap: wrap; }
+  .search-input { flex: 1 1 100%; }
 }
 
 .citation-details-header { gap: 8px; }
@@ -1389,9 +1425,9 @@ button {
 }
 
 /* ---- list mode (bulk-panel.ts) ---- */
-.dialog.bulk-mode .source-tabs,
-.dialog.bulk-mode .filters,
-.dialog.bulk-mode .year-filters,
+.dialog.bulk-mode .source-row,
+.dialog.bulk-mode #filters-panel,
+.dialog.bulk-mode .page-chip,
 .dialog.bulk-mode .results-header,
 .dialog.bulk-mode .advanced-panel,
 .dialog.bulk-mode #results-container,

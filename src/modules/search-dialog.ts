@@ -14,6 +14,7 @@ import {
   isLocalSearchEnabled, getMaxResults,
   getAutoUpdateMode,
   getSearchDialogWindowSize,
+  getPref,
   setPref,
 } from "./preferences";
 import { runSingleUpdate } from "./single-update";
@@ -35,6 +36,7 @@ import { exactMatcher, sortByProvenance } from "./utils/document-priority";
 import { sameBook, sameDoi, titlesAgree } from "./utils/doi";
 import { otherEdition } from "./utils/deduplicator";
 import { detectQueryType, normalizeISBN } from "./utils/query-detector";
+import { comesFrom, pastedReference, splitLocator, type TypedLocator } from "./utils/typed-locator";
 import { identifiersFromURL } from "./utils/url-identifiers";
 import type { AdvancedFields, AdvancedItemType, SearchOptions, PaperResult } from "./api/types";
 
@@ -65,6 +67,12 @@ let autoPick: { id: string; field: string; text: string; ref?: string; edited: b
 let declined: PaperResult[] = [];
 /** Whether the input under way replaces the whole text of its field; null when the browser did not announce it */
 let replacesAll: boolean | null = null;
+/** The page at the end of a pasted text: as a rule the pages of the article, not the page that is cited */
+let pastedText: string | null = null;
+/** The reference that got the page typed after the search text */
+let givenPage: { key: string; query: string; locator: string; before?: string } | null = null;
+/** The text a complete search answered */
+let fullQuery = "";
 let currentResults: OrchestratedResult | null = null;
 let selectedPapers: Map<string, PaperResult> = new Map();
 let citationPropsMap: Map<string, CitationProps> = new Map();
@@ -263,6 +271,9 @@ function attachCitationSession(win: Window, existingItems: any[]) {
     currentResults = null;
     selectedPapers = new Map();
     citationPropsMap = new Map();
+    givenPage = null;
+    pastedText = null;
+    fullQuery = "";
     originalCitationItems = new Map();
     selectSource(doc, "all");
     isFullSearchDone = false;
@@ -294,6 +305,9 @@ function resetDialogAfterSuccessfulCitation(win: Window) {
   currentResults = null;
   selectedPapers = new Map();
   citationPropsMap = new Map();
+  givenPage = null;
+  pastedText = null;
+  fullQuery = "";
   originalCitationItems = new Map();
   selectSource(win.document, "all");
   isFullSearchDone = false;
@@ -452,6 +466,9 @@ function initDialogEvents(win: Window) {
   currentResults = null;
   selectedPapers = new Map();
   citationPropsMap = new Map();
+  givenPage = null;
+  pastedText = null;
+  fullQuery = "";
   originalCitationItems = new Map();
   activeFilter = "all";
   autoPick = null;
@@ -464,6 +481,8 @@ function initDialogEvents(win: Window) {
   // Restore saved source checkbox selections from preferences
   restoreSourceSelections(doc);
   setYearPresets(doc);
+  openFilters(doc, getPref<boolean>("filtersOpen"));
+  doc.getElementById("filters-toggle")?.addEventListener("click", () => toggleFilters(doc));
   rememberSize(win);
 
   // Apply default sort from preferences
@@ -499,7 +518,10 @@ function initDialogEvents(win: Window) {
   searchInput?.focus();
   doc.getElementById("search-btn")?.addEventListener("click", () => performFullSearch(win));
   searchInput?.addEventListener("keydown", (e) => {
-    if (e.key === "Enter" && !e.ctrlKey) performFullSearch(win);
+    if (e.key !== "Enter" || e.ctrlKey) return;
+    performFullSearch(win);
+    // The list took the focus: the same key would press the button that has it now, "Back to search"
+    if (doc.activeElement !== searchInput) e.preventDefault();
   });
   setupAdvancedSearch(win);
   bulk = setupBulk(win, bulkHost(win));
@@ -507,12 +529,17 @@ function initDialogEvents(win: Window) {
   searchInput?.addEventListener("beforeinput", e => noteReplacement(searchInput, e));
 
   // Debounced local search — instant results from My Library as user types
-  searchInput?.addEventListener("input", () => {
+  searchInput?.addEventListener("change", () => syncPage(doc));
+  searchInput?.addEventListener("input", (e) => {
+    notePastedPage(searchInput.value, (e as InputEvent).inputType);
+    // Another search begins: the page stays with the reference that has it
+    if (replacesAll || !searchInput.value.trim()) givenPage = null;
     isFullSearchDone = false; // New typing resets full search state
     fullSearchSeq++;
     hideLoading(doc); // the results of a search under way will not be shown
     declined = [];
     followTyping(doc, "search-input");
+    showPage(doc);
     clearRefusal(doc);
     if (!isLocalSearchEnabled()) return; // Disabled in settings
     if (localSearchTimer) clearTimeout(localSearchTimer);
@@ -618,6 +645,7 @@ function initDialogEvents(win: Window) {
 
   // Open Access filter — re-filter on toggle
   doc.getElementById("oa-filter")?.addEventListener("change", () => {
+    describeFilters(doc);
     applyFiltersAndRender(doc);
   });
 
@@ -664,6 +692,7 @@ function initDialogEvents(win: Window) {
     move: (key, step) => reorderSelected(doc, key, step),
     restore: () => restoreRemoved(doc),
     documentFilter: () => toggleDocumentFilter(doc),
+    filters: () => toggleFilters(doc, true),
     help: () => toggleShortcutHelp(doc),
   });
   doc.getElementById("help-btn")?.addEventListener("click", () => toggleShortcutHelp(doc));
@@ -686,10 +715,17 @@ function bulkHost(win: Window): Parameters<typeof setupBulk>[1] {
   const search = () => doc.getElementById("search-input") as HTMLInputElement;
   return {
     isSelected: paper => [...selectedPapers.values()].some(p => sameWork(p, paper)),
-    select(paper, on) {
-      if (on) return setTicked(doc, paper.id, paper);
+    select(paper, on, page) {
+      if (on) {
+        const props = getCitationProps(paper.id);
+        if (page && !props.locator && !originalCitationItems.has(paper.id)) Object.assign(props, { locator: page, label: "page" });
+        return setTicked(doc, paper.id, paper);
+      }
       for (const [key, chosen] of [...selectedPapers]) {
-        if (!originalCitationItems.has(key) && sameWork(chosen, paper)) setTicked(doc, key);
+        if (originalCitationItems.has(key) || !sameWork(chosen, paper)) continue;
+        const props = getCitationProps(key);
+        if (page && props.label === "page" && props.locator === page) props.locator = "";
+        setTicked(doc, key);
       }
     },
     batch(change) {
@@ -718,12 +754,14 @@ function bulkHost(win: Window): Parameters<typeof setupBulk>[1] {
     searchText(text) {
       bulk?.close();
       search().value = text;
+      pastedText = pastedReference(text);
       search().focus();
       void performFullSearch(win);
     },
     editText(text) {
       bulk?.close();
       search().value = text;
+      pastedText = pastedReference(text);
       search().focus();
       search().select();
       const el = doc.getElementById("results-count");
@@ -813,6 +851,45 @@ function setYearPresets(doc: Document) {
 
 function markYearPresets(doc: Document) {
   doc.querySelectorAll(".year-btn").forEach(b => b.setAttribute("aria-pressed", String(b.classList.contains("active"))));
+  describeFilters(doc);
+}
+
+/** Folded away, the filters still say what they leave out */
+function describeFilters(doc: Document) {
+  const button = doc.getElementById("filters-toggle");
+  if (!button) return;
+  const boxes = doc.querySelectorAll(".source-checkbox");
+  const on = getEnabledSources(doc).size;
+  const { from, to } = getYearFilter(doc);
+  const limits = [
+    from && to ? (from === to ? String(from) : from + "\u2013" + to) : from ? "since " + from : to ? "until " + to : "",
+    (doc.getElementById("oa-filter") as HTMLInputElement | null)?.checked ? "open access" : "",
+  ].filter(Boolean);
+  const open = button.getAttribute("aria-expanded") === "true";
+  button.textContent = [on === boxes.length ? "All sources" : on + " of " + boxes.length + " sources", ...limits].join(" \u00b7 ")
+    + (open ? " \u25b4" : " \u25be");
+  // These hide results: seen also when folded
+  button.classList.toggle("active", limits.length > 0 || on === 0);
+}
+
+function openFilters(doc: Document, open: boolean) {
+  const panel = doc.getElementById("filters-panel");
+  if (!panel) return;
+  panel.hidden = !open;
+  doc.getElementById("filters-toggle")?.setAttribute("aria-expanded", String(open));
+  describeFilters(doc);
+}
+
+function toggleFilters(doc: Document, byKey = false) {
+  const panel = doc.getElementById("filters-panel");
+  // The list mode does not use them
+  if (!panel || doc.querySelector(".dialog.bulk-mode")) return;
+  const open = panel.hidden;
+  const inside = panel.contains(doc.activeElement);
+  openFilters(doc, open);
+  setPref("filtersOpen", open);
+  if (open && byKey) (panel.querySelector("input, button") as HTMLElement | null)?.focus();
+  else if (!open && inside) (doc.getElementById(byKey ? "search-input" : "filters-toggle"))?.focus();
 }
 
 /** A window resized by hand opens at that size the next time */
@@ -849,6 +926,7 @@ function insertSelection(win: Window, trigger: InsertTrigger) {
   }
   // The citation being edited is not in the selection yet: sending it now would drop its references
   if (existingCitationLoadTimer) return;
+  syncPage(doc);
   // The button outside a citation also closes an empty dialog; Shift+Enter never does
   if (selectedPapers.size === 0 && (session || trigger === "shift-enter")) {
     showNothingSelected(doc);
@@ -2053,8 +2131,11 @@ function refreshExistingCard(doc: Document, zoteroItem: any, card: HTMLElement) 
 /** Phase 1: Instant local search — triggered by debounced typing (500ms) */
 async function performLocalSearch(win: Window) {
   const doc = win.document;
-  const query = (doc.getElementById("search-input") as HTMLInputElement)?.value?.trim();
+  const query = searchText(doc);
   if (!query || query.length < 2) return;
+
+  // Only a page was added to the text, or it was typed again: the complete results still answer it
+  if (fullQuery === query && resultsQuery === query) isFullSearchDone = true;
 
   // Don't overwrite full results with local-only results
   if (isFullSearchDone) return;
@@ -2068,7 +2149,7 @@ async function performLocalSearch(win: Window) {
     const localResult = await searchZoteroLocal({ query, documentContext: currentDocumentContext() });
     // A full search started or finished meanwhile, or the text changed: these results are stale
     if (isFullSearchDone || seq !== fullSearchSeq) return;
-    if ((doc.getElementById("search-input") as HTMLInputElement)?.value?.trim() !== query) return;
+    if (searchText(doc) !== query) return;
 
     if (localResult.results.length > 0 || citedPapers(query).length > 0) {
       resultsQuery = query;
@@ -2114,6 +2195,7 @@ function setupAdvancedSearch(win: Window) {
   const refreshToggle = () => {
     toggle.classList.toggle("active", hasAdvancedFields(readAdvancedFields(doc).fields) ||
       !!(doc.getElementById("adv-year") as HTMLInputElement | null)?.value.trim());
+    describeFilters(doc);
   };
 
   toggle.addEventListener("click", () => {
@@ -2126,7 +2208,9 @@ function setupAdvancedSearch(win: Window) {
   for (const id of ADVANCED_FIELD_IDS) {
     const el = doc.getElementById(id);
     el?.addEventListener("keydown", (e: Event) => {
-      if ((e as KeyboardEvent).key === "Enter" && !(e as KeyboardEvent).ctrlKey) performFullSearch(win);
+      if ((e as KeyboardEvent).key !== "Enter" || (e as KeyboardEvent).ctrlKey) return;
+      performFullSearch(win);
+      if (win.document.activeElement !== e.target) e.preventDefault();
     });
     el?.addEventListener("input", refreshToggle);
     el?.addEventListener("input", () => {
@@ -2140,6 +2224,7 @@ function setupAdvancedSearch(win: Window) {
 
   doc.getElementById("adv-clear")?.addEventListener("click", () => {
     clearAdvancedFields(doc);
+    describeFilters(doc);
     (doc.getElementById("adv-title") as HTMLInputElement | null)?.focus();
   });
 }
@@ -2165,10 +2250,15 @@ function readAdvancedFields(doc: Document): {
 
 async function performFullSearch(win: Window, autoSelect = true) {
   const doc = win.document;
-  const typed = (doc.getElementById("search-input") as HTMLInputElement)?.value?.trim() ?? "";
+  const input = doc.getElementById("search-input") as HTMLInputElement | null;
+  const page = typedPage(doc);
+  const typed = searchText(doc);
   // Several identifiers or references are a list, not one query
-  if (!readAdvancedFields(doc).fields && bulk?.takeQuery(typed)) return;
-  const query = (doc.getElementById("search-input") as HTMLInputElement)?.value?.trim() ?? "";
+  if (!readAdvancedFields(doc).fields && bulk?.takeQuery(typed, page?.locator)) return;
+  // The list mode may have left only the identifier in the field
+  if (page && input && !typedPage(doc)) input.value += " " + page.tail;
+  const query = searchText(doc);
+  syncPage(doc);
   const advanced = readAdvancedFields(doc);
   // A type or year alone is a filter, not a search: something must name the work.
   const f = advanced.fields;
@@ -2219,10 +2309,11 @@ async function performFullSearch(win: Window, autoSelect = true) {
       showPartialResults(doc, progress);
     }, (operation, needs) => askUser(operation, needs, win),
       () => win.closed || seq !== fullSearchSeq ||
-        ((doc.getElementById("search-input") as HTMLInputElement | null)?.value?.trim() ?? "") !== query);
+        searchText(doc) !== query);
     if (seq !== fullSearchSeq) return;
     currentResults = finalResults;
     resultsQuery = plainQuery;
+    fullQuery = plainQuery;
     isFullSearchDone = true;
     selectSource(doc, "all");
     // Don't clear selectedPapers — keep existing citation selections
@@ -2507,6 +2598,7 @@ function selectObviousResult(doc: Document, query: string, fields?: AdvancedFiel
   if (!pick || [...selectedPapers.values(), ...declined].some(p => sameWork(p, pick!))) return;
 
   autoPick = { id: pick.id, field, text, ref, edited: false, words };
+  givePage(doc, pick.id);
   setTicked(doc, pick.id, pick);
 }
 
@@ -2536,7 +2628,7 @@ function followTyping(doc: Document, field: string) {
   const announced = replacesAll;
   replacesAll = null;
   const pick = autoPick;
-  const text = (doc.getElementById(field) as HTMLInputElement | null)?.value.trim() ?? "";
+  const text = field === "search-input" ? searchText(doc) : (doc.getElementById(field) as HTMLInputElement | null)?.value.trim() ?? "";
   if (!pick?.ref || pick.field !== field || text === pick.text) return;
   const shortened = pick.text.startsWith(text);
   if (!text || (announced ?? !(shortened || text.startsWith(pick.text)))) {
@@ -2550,10 +2642,112 @@ function followTyping(doc: Document, field: string) {
   if (!shortened && ref && ref !== pick.ref && !selectionInUse(doc)) dropPick(doc);
 }
 
+/** The page typed after the search text, if it was typed */
+function typedPage(doc: Document): TypedLocator | null {
+  const found = splitLocator((doc.getElementById("search-input") as HTMLInputElement | null)?.value ?? "");
+  return found && !(pastedText && comesFrom(pastedText, found.tail)) ? found : null;
+}
+
+/** What the search field asks for, without the page */
+function searchText(doc: Document): string {
+  return typedPage(doc)?.query ?? (doc.getElementById("search-input") as HTMLInputElement | null)?.value.trim() ?? "";
+}
+
+/** Call at every change of the search field, before the text is read */
+function notePastedPage(text: string, inputType = "") {
+  // What Undo brings back may have been pasted
+  if (/^(insertFrom|insertReplacement|history)/.test(inputType)) pastedText = pastedReference(text);
+  else if (replacesAll || !text.trim()) pastedText = null;
+  // Shortened, it is still the pasted text: "pp. 45-67." may become "pp. 45-6"
+  else if (/^delete/.test(inputType) && pastedText?.includes(text.trim())) pastedText = text;
+}
+
+/** The page belongs to one reference: the first one chosen from the results of its search, unless that has a page */
+function givePage(doc: Document, key: string) {
+  const page = typedPage(doc);
+  // "p. 45" for one result, then erased for another: the first keeps its page
+  if (!page && givenPage && givenPage.key !== key && givenPage.query === searchText(doc)) {
+    if (givenPage.before !== undefined && selectedPapers.has(givenPage.key) && holdsGivenPage()) {
+      getCitationProps(givenPage.key).locator = givenPage.before;
+    }
+    givenPage = null;
+  }
+  if (!page || originalCitationItems.has(key) || (resultsQuery && resultsQuery !== page.query)) return;
+  const props = getCitationProps(key);
+  if (props.locator) return;
+  if (givenPage?.query === page.query && selectedPapers.has(givenPage.key)) {
+    // "p. 45" for one result, then "p. 12" for another: the first keeps its page
+    const { before, locator } = givenPage;
+    if ((before ?? locator) === page.locator) {
+      // The text is again what the first was chosen with
+      if (holdsGivenPage()) getCitationProps(givenPage.key).locator = page.locator;
+      givenPage = { ...givenPage, locator: page.locator, before: undefined };
+      return;
+    }
+    if (before !== undefined && holdsGivenPage()) getCitationProps(givenPage.key).locator = before;
+  }
+  props.locator = page.locator;
+  props.label = "page";
+  givenPage = { key, query: page.query, locator: page.locator };
+}
+
+/** Still the page from the search field, not one the user changed in the list */
+const holdsGivenPage = () => !!givenPage && getCitationProps(givenPage.key).label === "page"
+  && getCitationProps(givenPage.key).locator === givenPage.locator;
+
+function takePageBack(key: string) {
+  if (givenPage?.key !== key) return;
+  if (holdsGivenPage()) getCitationProps(key).locator = "";
+  givenPage = null;
+}
+
+/**
+ * The page in the search field was added, changed or removed after its reference was
+ * chosen. Not while typing: "p. 45" being erased would leave page 4 behind.
+ */
+function syncPage(doc: Document) {
+  if (selectionInUse(doc)) return;
+  const page = typedPage(doc);
+  const query = searchText(doc);
+  if (givenPage?.query === query && selectedPapers.has(givenPage.key)) {
+    const locator = page?.locator ?? "";
+    if (!holdsGivenPage() || locator === givenPage.locator) return;
+    getCitationProps(givenPage.key).locator = locator;
+    givenPage = { ...givenPage, locator, before: givenPage.before ?? givenPage.locator };
+  } else {
+    if (!page || autoPick?.text !== query || !selectedPapers.has(autoPick.id)) return;
+    givePage(doc, autoPick.id);
+    if (!givenPage) return;
+  }
+  markCitationChanged();
+  keepDetailFocus(doc, () => updateSelectionCount(doc));
+}
+
+/** Says where the typed page goes, until it stands beside its reference */
+function showPage(doc: Document) {
+  const chip = doc.getElementById("page-chip");
+  if (!chip) return;
+  const page = integrationIO ? typedPage(doc) : null;
+  let text = "";
+  if (page) {
+    const given = givenPage?.query === page.query && selectedPapers.has(givenPage.key) ? givenPage : null;
+    const waiting = !given && autoPick?.text === page.query && selectedPapers.has(autoPick.id)
+      && !getCitationProps(autoPick.id).locator ? autoPick.id : given?.key;
+    if (!waiting) text = "Page " + page.locator + ": for the next reference you choose";
+    else if (given?.locator !== page.locator && (!given || holdsGivenPage())) {
+      text = "Page " + page.locator + ": for \u201c" + (selectedPapers.get(waiting)?.title ?? "") + "\u201d";
+    }
+  }
+  if (chip.textContent !== text) chip.textContent = text;
+  chip.title = text;
+  chip.hidden = !text;
+}
+
 /** Untick the last automatic choice, unless the user gave it a page or other details */
 function dropPick(doc: Document) {
   const id = autoPick?.id;
   autoPick = null;
+  if (id) takePageBack(id);
   if (id && selectedPapers.has(id) && !occurrenceSignature(id)) setTicked(doc, id);
 }
 
@@ -2590,8 +2784,10 @@ function createSelectHandler(doc: Document) {
   return (paper: PaperResult, selected: boolean) => {
     if (selected) {
       selectedPapers.set(paper.id, paper);
+      givePage(doc, paper.id);
     } else {
       selectedPapers.delete(paper.id);
+      takePageBack(paper.id);
       declined.push(paper);
     }
     if (autoPick?.id === paper.id) autoPick = null; // The user's choice from now on
@@ -3201,6 +3397,7 @@ function updateSelectionCount(doc: Document) {
   }
 
   updateMergeButton(doc);
+  showPage(doc);
   bulk?.refresh();
 }
 
@@ -3451,6 +3648,7 @@ function saveSourceSelections(doc: Document) {
     if (!checkbox.checked && source) disabled.push(source);
   });
   setDisabledSources(disabled);
+  describeFilters(doc);
 }
 
 /** Restore source checkbox states from preferences */
@@ -3463,4 +3661,5 @@ function restoreSourceSelections(doc: Document) {
       checkbox.checked = !disabledSet.has(source);
     }
   });
+  describeFilters(doc);
 }

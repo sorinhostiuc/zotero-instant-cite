@@ -125,6 +125,18 @@ export function sameBook(a: string, b: string): boolean {
     && !/ (?:\d+|[ivx]+|vol\w*|part\w*|band|tom\w*|book|set|supplement\w*) /.test(long.replace(short, "  ").replace(/ /g, "  "));
 }
 
+/**
+ * Is the record behind an identifier surely this work? One or two words are found in many titles:
+ * "Sepsis" may be a short form of "Sepsis in marathon runners", or another article of the same author.
+ */
+export function surelySameTitle(a: string, b: string): boolean {
+  const [x, y] = [a, b].map(t => normalizeTitle(withoutMarkup(t).replace(/&(amp;)?/g, " and ")));
+  if (!x || !y) return true;
+  if (titleConflict(a, b)) return false;
+  if (x.replace(/ /g, "") === y.replace(/ /g, "")) return true;
+  return Math.min(x.split(" ").length, y.split(" ").length) >= 3 && titlesAgree(x, y);
+}
+
 /** Records with one DOI: may they still be of different works? A translated title alone does not say so. */
 export function doiRecordsDiffer(a: TitledRecord, b: TitledRecord): boolean {
   const x = withoutMarkup(a.title), y = withoutMarkup(b.title);

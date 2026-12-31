@@ -39,6 +39,9 @@ const DEFAULTS: Record<string, string | number | boolean> = {
   // Intercept Word's Add/Edit Citation dialog with InstantCite
   "interceptCitations": true,
 
+  // The sources and years above the results are unfolded
+  "filtersOpen": false,
+
   // Default sort field: "relevance", "citations", or "date"
   "defaultSort": "relevance",
 

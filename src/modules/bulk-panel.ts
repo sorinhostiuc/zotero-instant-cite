@@ -8,6 +8,7 @@ import type { BulkEntry, BulkRun, BulkState, Extraction, IdentifierKind } from "
 import { localKey, startBulk, type BulkDeps, type Wanted } from "./bulk-resolver";
 import { normalizeTitle } from "./utils/doi";
 import { extractIdentifiers } from "./utils/identifier-extractor";
+import { pastedPage } from "./utils/typed-locator";
 import { detectQueryType, normalizeISBN } from "./utils/query-detector";
 import { sortByProvenance } from "./utils/document-priority";
 import { getSearchableLibraryIDs, zoteroItemToPaperResult } from "./api/zotero-local";
@@ -19,8 +20,8 @@ import { isComposing } from "./keyboard";
 export interface BulkHost {
   /** The same work may be selected under another id */
   isSelected(paper: PaperResult): boolean;
-  /** The same path as ticking a result card */
-  select(paper: PaperResult, on: boolean): void;
+  /** The same path as ticking a result card; `page` is the one typed after its identifier */
+  select(paper: PaperResult, on: boolean, page?: string): void;
   /** Several changes to the selection, drawn once */
   batch(change: () => void): void;
   /** Put these selected papers in this order */
@@ -35,8 +36,8 @@ export interface BulkHost {
 }
 
 export interface BulkPanel {
-  /** A search for text typed by hand: true when the list took it over */
-  takeQuery(query: string): boolean;
+  /** A search for text typed by hand, and the page typed after it: true when the list took it over */
+  takeQuery(query: string, page?: string): boolean;
   /** The selection changed elsewhere */
   refresh(): void;
   /** Stop asking; the rows stay */
@@ -179,6 +180,8 @@ export function setupBulk(win: Window, host: BulkHost): BulkPanel {
   /** Another list, or none: what the one before still reports is dropped */
   let generation = 0;
   let text = "";
+  /** The page typed after a single identifier */
+  let page: string | undefined;
   /** What this list ticked, by entry: undone when the entry turns out otherwise */
   const ticked = new Map<string, PaperResult>();
   /** Entries already ticked once: the user's untick is not overruled */
@@ -261,9 +264,10 @@ export function setupBulk(win: Window, host: BulkHost): BulkPanel {
     };
   }
 
-  function open(extraction: Extraction, from: string) {
+  function open(extraction: Extraction, from: string, locator?: string) {
     close();
     text = from;
+    page = extraction.ids.length + extraction.loose.length === 1 ? locator : undefined;
     input.value = "";
     panel.hidden = false;
     host.showBulk(true);
@@ -311,7 +315,7 @@ export function setupBulk(win: Window, host: BulkHost): BulkPanel {
         if (entry && paperOf(entry) === paper) continue;
         ticked.delete(key);
         // Still wanted when another row ticked the same
-        if (![...ticked.values()].includes(paper)) host.select(paper, false);
+        if (![...ticked.values()].includes(paper)) host.select(paper, false, page);
         if (entry) offered.delete(key);
       }
       for (const [key, entry] of entries) {
@@ -319,7 +323,7 @@ export function setupBulk(win: Window, host: BulkHost): BulkPanel {
         if (offered.has(key) || !entry.paper) continue;
         offered.add(key);
         if (host.isSelected(entry.paper)) continue;
-        host.select(entry.paper, true);
+        host.select(entry.paper, true, page);
         ticked.set(key, entry.paper);
       }
       host.order(run!.entries.map(paperOf).filter((p): p is PaperResult => !!p));
@@ -426,7 +430,7 @@ export function setupBulk(win: Window, host: BulkHost): BulkPanel {
     box.addEventListener("change", () => {
       ticked.delete(entry.key);
       host.batch(() => {
-        host.select(paper!, box.checked);
+        host.select(paper!, box.checked, page);
         host.order(run!.entries.map(paperOf).filter((p): p is PaperResult => !!p));
       });
       draw();
@@ -459,8 +463,8 @@ export function setupBulk(win: Window, host: BulkHost): BulkPanel {
           chosen.set(entry.key, candidate);
           ticked.delete(entry.key);
           host.batch(() => {
-            if (before) host.select(before, false);
-            host.select(candidate, true);
+            if (before) host.select(before, false, page);
+            host.select(candidate, true, page);
             host.order(run!.entries.map(paperOf).filter((p): p is PaperResult => !!p));
           });
           draw();
@@ -504,9 +508,10 @@ export function setupBulk(win: Window, host: BulkHost): BulkPanel {
   input.addEventListener("paste", (e: ClipboardEvent) => {
     const pasted = e.clipboardData?.getData("text/plain") ?? "";
     const extraction = extractIdentifiers(pasted);
+    const given = pastedPage(pasted);
     if (isList(extraction)) {
       e.preventDefault();
-      open(extraction, pasted);
+      open(extraction, pasted, given?.locator);
       return;
     }
     // Only a paste that is the whole query
@@ -515,7 +520,7 @@ export function setupBulk(win: Window, host: BulkHost): BulkPanel {
     if (!identifier) return;
     e.preventDefault();
     close();
-    host.searchText(identifier);
+    host.searchText(given ? identifier + " " + given.tail : identifier);
   });
 
   input.addEventListener("input", () => { if (active()) close(); });
@@ -543,6 +548,11 @@ export function setupBulk(win: Window, host: BulkHost): BulkPanel {
     else if (e.key === "ArrowUp") input.focus();
   });
 
+  // Enter still held from the search that opened the list
+  panel.addEventListener("keydown", (e: KeyboardEvent) => {
+    if (e.key === "Enter" && e.repeat) e.preventDefault();
+  });
+
   // The first Escape stops the search, the next one closes as usual
   win.addEventListener("keydown", (e: KeyboardEvent) => {
     if (e.key !== "Escape" || e.repeat || isComposing(e) || !active() || !busy()) return;
@@ -552,10 +562,10 @@ export function setupBulk(win: Window, host: BulkHost): BulkPanel {
   }, true);
 
   return {
-    takeQuery(query) {
+    takeQuery(query, locator) {
       const extraction = extractIdentifiers(query);
       if (isList(extraction)) {
-        open(extraction, query);
+        open(extraction, query, locator);
         return true;
       }
       const identifier = identifierIn(query, extraction);

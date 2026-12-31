@@ -9,7 +9,7 @@ export const PANELS = ".edit-overlay, #instantcite-autoupdate-overlay";
 export type ShortcutAction =
   | "insert" | "insertAlso" | "close" | "next" | "previous" | "first" | "last" | "toggle" | "remove"
   | "moveUp" | "moveDown" | "nextArea" | "previousArea" | "search" | "locator" | "locatorAnywhere"
-  | "restore" | "documentFilter" | "help";
+  | "restore" | "documentFilter" | "filters" | "help";
 
 export interface Shortcut {
   action: ShortcutAction;
@@ -40,6 +40,7 @@ export const SHORTCUTS: Shortcut[] = [
   { action: "locatorAnywhere", keys: ["F2", "Alt+p"], where: "Anywhere", label: "Page of this or of the last selected reference" },
   { action: "restore", keys: ["Ctrl+z", "Meta+z"], where: "Outside text fields", label: "Bring back the reference just removed" },
   { action: "documentFilter", keys: ["Alt+d"], where: "Anywhere", label: "Only references cited in this document" },
+  { action: "filters", keys: ["Alt+f"], where: "Anywhere", label: "Show or hide the filters: sources, years, open access" },
   { action: "help", keys: ["F1", "?"], where: "F1 anywhere, ? outside text fields", label: "Show or hide these shortcuts" },
 ];
 
@@ -69,6 +70,7 @@ export interface KeyboardHost {
   restore(): void;
   /** Filled in by the interface; without them the keys are left alone */
   documentFilter?(): void;
+  filters?(): void;
   help?(): void;
 }
 
@@ -172,7 +174,7 @@ function navigate(e: KeyboardEvent, doc: Document, host: KeyboardHost): boolean 
     focusLocator(doc, at, true);
     return true;
   }
-  for (const action of ["help", "documentFilter"] as const) {
+  for (const action of ["help", "documentFilter", "filters"] as const) {
     if (!is(action) || !host[action] || (e.key === "?" && isTextEntry(at))) continue;
     host[action]!();
     return true;

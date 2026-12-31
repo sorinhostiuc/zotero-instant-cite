@@ -37,6 +37,8 @@ vi.mock("../src/modules/settings-dialog", () => ({
   openSettingsDialog: vi.fn(),
 }));
 vi.mock("../src/modules/preferences", () => ({
+  getPref: vi.fn(() => false),
+  setPref: vi.fn(),
   getDisabledSources: vi.fn(() => []),
   setDisabledSources: vi.fn(),
   getDefaultSort: vi.fn(() => "relevance"),

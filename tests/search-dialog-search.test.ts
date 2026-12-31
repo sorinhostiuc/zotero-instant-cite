@@ -24,6 +24,8 @@ vi.mock("../src/modules/api/zotero-local", () => ({ searchZoteroLocal: vi.fn() }
 vi.mock("../src/modules/zotero-bridge", () => ({ addToZotero: vi.fn(), downloadAndOpenPDF: vi.fn(), openPaperOrPDF: vi.fn() }));
 vi.mock("../src/modules/settings-dialog", () => ({ openSettingsDialog: vi.fn() }));
 vi.mock("../src/modules/preferences", () => ({
+  getPref: vi.fn(() => false),
+  setPref: vi.fn(),
   getDisabledSources: vi.fn(() => prefs.disabled),
   setDisabledSources: vi.fn(),
   getDefaultSort: vi.fn(() => "relevance"),

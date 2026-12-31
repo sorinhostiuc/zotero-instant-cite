@@ -8,6 +8,7 @@ Instant Cite joins bibliographic search, reference management, and citation in o
 
 - Searches by title, author, keyword, DOI, ISBN, PMID, or PMCID.
 - Finds every DOI, PMID, PMCID and ISBN in a pasted text: a reference list, a table, a paragraph, a web page. Several identifiers open a list that is looked up in your library first, then online; exact matches are ticked, doubtful ones are left for you to choose.
+- Takes the page with the search: "popescu consent p. 45" cites that work at page 45.
 - Puts the works already cited in the document first among the results that match, marks them, and can show only those (Alt+D).
 - Inserts the whole selection with **Shift+Enter**, from the search box, the results or the list of selected references. Press **F1** for all keyboard shortcuts.
 - Selects the reference for you when you search for its DOI, PMID or ISBN, or when a complete search finds only one. Every selected reference is listed at the bottom of the window and can be removed there.

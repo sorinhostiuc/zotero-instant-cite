@@ -13,10 +13,11 @@ import type { PaperResult, SearchOptions } from "./api/types";
 import { EXTERNAL_SOURCES, orchestrateSearch } from "./search-orchestrator";
 import { normalizeForSearch } from "./utils/text-normalizer";
 import { titleSimilarity } from "./utils/deduplicator";
-import { isWellFormedDoi, sameDoi, titleConflict, titlesAgree } from "./utils/doi";
+import { normalizeISBN } from "./utils/query-detector";
+import { isWellFormedDoi, sameBook, sameDoi, surelySameTitle, titleConflict, titlesAgree } from "./utils/doi";
 import {
   certainMatch, contradicts, expandPages, factsOf, isNotFoundError, mergeAuthorCreators,
-  authorsCompatible, coversPages, samePerson, spliceAuthors, titleMatchIsSameWork, type Lookup, type WorkFacts, TYPE_BOUND, typeWarning, recordType,
+  authorsCompatible, isbnCores, coversPages, samePerson, spliceAuthors, titleMatchIsSameWork, type Lookup, type WorkFacts, TYPE_BOUND, typeWarning, recordType,
 } from "./utils/match";
 import {
   isLegislativeReference,
@@ -309,7 +310,7 @@ export async function findAndMergeUpdates(
   const queries: string[] = [];
   if (paper.doi) queries.push(paper.doi);
   if (paper.pmid) queries.push(paper.pmid);
-  if (paper.isbn) queries.push(paper.isbn);
+  if (paper.isbn) queries.push(...isbnQueries(paper.isbn));
   // Fall back to title search
   const byTitle = queries.length === 0;
   if (byTitle && paper.title) {
@@ -346,7 +347,7 @@ export async function findAndMergeUpdates(
     || Number(!recordType(a.match)) - Number(!recordType(b.match)));
   for (const { match, uncertain: other, typed } of ranked) {
     for (const diff of mergePaperFields(mergedPaper, match)) {
-      const byTitle = !(own.pmid && own.pmid === match.pmid) && !(own.isbn && own.isbn === match.isbn);
+      const byTitle = !(own.pmid && own.pmid === match.pmid) && !sharesIsbn(own.isbn, match.isbn);
       const warning = TYPE_BOUND.has(diff.field) || (diff.field === "doi" && byTitle) ? typed : "";
       const uncertain = other || !!warning;
       if (warning) diff.warning = warning;
@@ -390,13 +391,24 @@ function isLikelyMatch(paper: PaperResult, candidate: PaperResult): boolean {
     return true;
   }
   // Match by ISBN
-  if (paper.isbn && candidate.isbn && paper.isbn === candidate.isbn) {
+  if (paper.isbn && candidate.isbn && (paper.isbn === candidate.isbn
+    || (sharesIsbn(paper.isbn, candidate.isbn) && sameBook(paper.title, candidate.title)))) {
     return true;
   }
   // Match by title similarity, only when nothing else says it is another work
   return !!paper.title && !!candidate.title && titleSimilarity(paper.title, candidate.title) > 0.90
     && titleMatchIsSameWork(factsOfPaper(paper), candidate);
 }
+
+/** A field with several ISBNs is no query: ask for the first two books it names */
+function isbnQueries(field: string): string[] {
+  if (normalizeISBN(field)) return [field];
+  const each = new Map(field.split(/[\s,;]+/).filter(part => normalizeISBN(part)).map(part => [isbnCores(part)[0], part]));
+  return each.size ? [...each.values()].slice(0, 2) : [field];
+}
+
+/** Zotero keeps the hyphens of an ISBN, and a field can hold several */
+const sharesIsbn = (a?: string, b?: string) => isbnCores(a).some(n => isbnCores(b).includes(n));
 
 function factsOfPaper(paper: PaperResult): WorkFacts {
   return {
@@ -416,10 +428,10 @@ function factsOfPaper(paper: PaperResult): WorkFacts {
 function isCertainMatch(own: WorkFacts, match: PaperResult): boolean {
   // Merged with a library row: whose authors and year these are is unknown.
   if (match.sources?.includes("Zotero") && match.sources.length > 1) return false;
-  const byIdentifier = sameDoi(own.doi, match.doi)
-    || (!!own.pmid && own.pmid === match.pmid) || (!!own.isbn && own.isbn === match.isbn);
+  const byIdentifier = sameDoi(own.doi, match.doi) || (!!own.pmid && own.pmid === match.pmid)
+    || sharesIsbn(own.isbn, match.isbn);
   // An identifier typed wrong leads to another work, which can have the same author and year
-  return titlesAgree(own.title, match.title) && certainMatch(own, match, byIdentifier);
+  return surelySameTitle(own.title, match.title) && certainMatch(own, match, byIdentifier);
 }
 
 function applyDiffToPaper(paper: PaperResult, diff: FieldDiff): void {

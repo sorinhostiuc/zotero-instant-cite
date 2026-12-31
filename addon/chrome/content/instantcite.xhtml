@@ -20,7 +20,7 @@
             class="search-input"
             id="search-input"
             aria-label="Search for a reference"
-            placeholder="Enter title, author, DOI, ISBN, PMID, or a web link..."
+            placeholder="Title, author, DOI, ISBN, PMID or a link; add p. 45 to cite a page"
           />
           <button class="search-btn" id="search-btn">Search</button>
           <button class="advanced-toggle" id="advanced-toggle" aria-expanded="false"
@@ -62,6 +62,7 @@
           <button class="advanced-clear" id="adv-clear" title="Clear the advanced fields">Clear</button>
         </div>
 
+        <div class="source-row">
         <div class="source-tabs" role="tablist" aria-label="Show results from">
           <div class="tab active" role="tab" tabindex="0" aria-selected="true" data-source="all">
             All <span class="badge">0</span>
@@ -111,6 +112,11 @@
           </div>
         </div>
 
+        <button class="filters-toggle" id="filters-toggle" aria-expanded="false" aria-controls="filters-panel"
+          title="Sources, years, open access (Alt+F)">Filters &#9662;</button>
+        </div>
+
+        <div id="filters-panel" hidden="hidden">
         <div class="filters">
           <div class="filter-group">
             <span class="filter-label">Sources:</span>
@@ -192,10 +198,11 @@
           <button class="year-btn" data-year="2015">Since 2015</button>
           <button class="year-btn" data-year="2010">Since 2010</button>
           <div class="year-custom">
-            <input type="number" id="year-from" class="year-input" placeholder="From" min="1900" />
+            <input type="number" id="year-from" class="year-input" aria-label="From year" placeholder="From" min="1900" />
             <span class="filter-label">&#8211;</span>
-            <input type="number" id="year-to" class="year-input" placeholder="To" min="1900" />
+            <input type="number" id="year-to" class="year-input" aria-label="To year" placeholder="To" min="1900" />
           </div>
+        </div>
         </div>
       </div>
 
@@ -203,6 +210,7 @@
         <div class="results-count" id="results-count" role="status">
           Search to see results
         </div>
+        <div class="page-chip" id="page-chip" role="status" hidden="hidden"></div>
         <div class="sort-group">
           <span class="filter-label">Sort by:</span>
           <button class="sort-btn active" data-sort="relevance">Relevance</button>
