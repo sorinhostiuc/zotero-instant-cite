@@ -1,8 +1,8 @@
 import { cleanAbstract } from "../../utils/abstract-text";
+import { fetchJSON } from "./base-client";
 import type { PaperResult, Author, SearchOptions, SearchResponse } from "./types";
 
 const SPARQL_ENDPOINT = "https://publications.europa.eu/webapi/rdf/sparql";
-const USER_AGENT = "ZoteroInstantCite/0.4 (mailto:sorin.hostiuc@umfcd.ro)";
 
 export async function searchEurLex(options: SearchOptions): Promise<SearchResponse> {
   const start = Date.now();
@@ -14,15 +14,15 @@ export async function searchEurLex(options: SearchOptions): Promise<SearchRespon
   }
 
   const sparql = buildSparqlQuery(fulltext, maxResults);
-  const body = "query=" + encodeURIComponent(sparql);
-
-  const text = await sparqlPost(body);
-  let data: SPARQLResponse;
-  try {
-    data = JSON.parse(text);
-  } catch {
-    throw new Error("EUR-Lex: invalid SPARQL response");
-  }
+  const data = await fetchJSON<SPARQLResponse>(SPARQL_ENDPOINT, SPARQL_TIMEOUT_MS, {
+    body: "query=" + encodeURIComponent(sparql),
+    headers: {
+      "Content-Type": "application/x-www-form-urlencoded",
+      Accept: "application/sparql-results+json",
+    },
+  });
+  // An error told with status 200 is not "no results"; the caller forgets the reply
+  if (!Array.isArray(data?.results?.bindings)) throw new Error("EUR-Lex: invalid SPARQL response");
 
   let results = parseSPARQLResults(data);
 
@@ -214,44 +214,4 @@ function detectDocType(title: string): DocTypeInfo {
   }
 
   return { label: "EUR-Lex" };
-}
-
-/** POST to SPARQL endpoint with fallback for test environment */
-async function sparqlPost(body: string): Promise<string> {
-  if (typeof Zotero !== "undefined" && Zotero.HTTP?.request) {
-    const resp = await Zotero.HTTP.request("POST", SPARQL_ENDPOINT, {
-      body,
-      headers: {
-        "Content-Type": "application/x-www-form-urlencoded",
-        "Accept": "application/sparql-results+json",
-        "User-Agent": USER_AGENT,
-      },
-      responseType: "text",
-      timeout: SPARQL_TIMEOUT_MS,
-      // No automatic 429/5xx retries (see base-client.ts httpGet).
-      errorDelayMax: 0,
-      noRetryOnThrottle: true,
-    } as any);
-    if (resp.status >= 200 && resp.status < 300) {
-      return resp.responseText;
-    }
-    throw new Error(`HTTP ${resp.status}: ${resp.statusText}`);
-  }
-
-  // Fallback: XMLHttpRequest (test environment)
-  return new Promise((resolve, reject) => {
-    const xhr = new XMLHttpRequest();
-    xhr.open("POST", SPARQL_ENDPOINT, true);
-    xhr.timeout = SPARQL_TIMEOUT_MS;
-    xhr.setRequestHeader("Content-Type", "application/x-www-form-urlencoded");
-    xhr.setRequestHeader("Accept", "application/sparql-results+json");
-    try { xhr.setRequestHeader("User-Agent", USER_AGENT); } catch { /* forbidden in some contexts */ }
-    xhr.onload = () => {
-      if (xhr.status >= 200 && xhr.status < 300) resolve(xhr.responseText);
-      else reject(new Error(`HTTP ${xhr.status}: ${xhr.statusText}`));
-    };
-    xhr.onerror = () => reject(new Error("Network error"));
-    xhr.ontimeout = () => reject(new Error("Request timeout"));
-    xhr.send(body);
-  });
 }

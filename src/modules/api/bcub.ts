@@ -1,3 +1,4 @@
+import { fetchText, wholeAnswer, type CancelSignal } from "./base-client";
 import type { Author, PaperResult, SearchOptions, SearchResponse } from "./types";
 
 /**
@@ -18,7 +19,6 @@ import type { Author, PaperResult, SearchOptions, SearchResponse } from "./types
 const BASE_URL = "https://catalog.bcub.ro/liberty";
 const CORPORATION = "RO_BCUB";
 const SOURCE = "BCUB";
-const USER_AGENT = "ZoteroInstantCite/0.4 (mailto:sorin.hostiuc@umfcd.ro)";
 const PAGE_SIZE = 10;
 
 export async function searchBCUB(options: SearchOptions): Promise<SearchResponse> {
@@ -28,16 +28,30 @@ export async function searchBCUB(options: SearchOptions): Promise<SearchResponse
     return { source: SOURCE, results: [], totalCount: 0, searchTimeMs: 0 };
   }
 
+  const limit = Math.min(options.maxResults ?? PAGE_SIZE, PAGE_SIZE);
+  const answer = (found: BcubAnswer): SearchResponse => ({
+    source: SOURCE,
+    results: parseBcubResults(found.records, options),
+    totalCount: found.totalCount,
+    searchTimeMs: Date.now() - start,
+  });
+  // The requests belong to one session of the catalogue, so only their outcome can be kept
+  const { signal, cached, keep } = wholeAnswer(searchUrl(query) + "#" + limit);
+  if (cached !== undefined) return answer(JSON.parse(cached));
+
   // Keep the Liberty session out of the user's cookie jar where Zotero can
   // isolate it (Zotero 8+); older versions share the default jar, which only
   // means the BCUB cookies stay around.
   const cookieContext = (Zotero.HTTP as any).newCookieContext?.() as { id: number; dispose(): void } | undefined;
-  const session: BcubSession = { userContextId: cookieContext?.id };
+  const session: BcubSession = { signal, userContextId: cookieContext?.id };
   try {
-    const page = await bcubRequest(session, "GET", searchUrl(query));
+    const page = await bcubRequest(session, searchUrl(query));
     const totalCount = parseTotalCount(page);
     if (totalCount === 0) {
-      return { source: SOURCE, results: [], totalCount: 0, searchTimeMs: Date.now() - start };
+      const none: BcubAnswer = { totalCount, records: [] };
+      // "0-0 din 0"; a page without any count is not an answer to keep
+      if (NAVIGATION.test(page)) keep(JSON.stringify(none));
+      return answer(none);
     }
 
     const generated = parseDwrReplies(await dwrCall(session, [["__System", "generateId", []]]));
@@ -49,10 +63,8 @@ export async function searchBCUB(options: SearchOptions): Promise<SearchResponse
       "OpacSearchResult", "navigateList",
       ["boolean:false", "string:", "boolean:false", "boolean:false", "string:"],
     ]]);
-    const uuids = parseRecordUuids(list).slice(0, Math.min(options.maxResults ?? PAGE_SIZE, PAGE_SIZE));
-    if (uuids.length === 0) {
-      return { source: SOURCE, results: [], totalCount, searchTimeMs: Date.now() - start };
-    }
+    const uuids = parseRecordUuids(list).slice(0, limit);
+    if (uuids.length === 0) return answer({ totalCount, records: [] });
 
     const details = parseDwrReplies(await dwrCall(session, uuids.map(uuid => [
       "OpacSearchResult", "getHoverDetail",
@@ -62,18 +74,22 @@ export async function searchBCUB(options: SearchOptions): Promise<SearchResponse
     const records = uuids
       .map((uuid, i) => ({ uuid, html: details.get(i) ?? "" }))
       .filter(r => r.html);
-    return {
-      source: SOURCE,
-      results: parseBcubResults(records, options),
-      totalCount,
-      searchTimeMs: Date.now() - start,
-    };
+    const found: BcubAnswer = { totalCount, records };
+    // A reply cut short names fewer records than the catalogue counted
+    if (records.length === Math.min(totalCount, limit)) keep(JSON.stringify(found));
+    return answer(found);
   } finally {
     cookieContext?.dispose();
   }
 }
 
+interface BcubAnswer {
+  totalCount: number;
+  records: Array<{ uuid: string; html: string }>;
+}
+
 interface BcubSession {
+  signal?: CancelSignal;
   userContextId?: number;
   dwrSessionId?: string;
 }
@@ -110,40 +126,23 @@ async function dwrCall(session: BcubSession, calls: DwrCall[]): Promise<string> 
   const scriptSessionId = session.dwrSessionId
     ? `${session.dwrSessionId}/${Math.random().toString(36).slice(2, 12)}`
     : "";
-  return bcubRequest(session, "POST", `${BASE_URL}/dwr/call/plaincall/${name}.dwr`, buildDwrBody(calls, scriptSessionId));
+  return bcubRequest(session, `${BASE_URL}/dwr/call/plaincall/${name}.dwr`, buildDwrBody(calls, scriptSessionId));
 }
 
-async function bcubRequest(session: BcubSession, method: "GET" | "POST", url: string, body?: string): Promise<string> {
-  const headers: Record<string, string> = { "User-Agent": USER_AGENT };
+function bcubRequest(session: BcubSession, url: string, body?: string): Promise<string> {
+  const headers: Record<string, string> = {};
   if (body !== undefined) headers["Content-Type"] = "text/plain";
   // Zotero sends this alongside the JSESSIONID cookie it keeps from step 1.
   if (session.dwrSessionId) headers.Cookie = `DWRSESSIONID=${session.dwrSessionId}`;
-  const resp = await Zotero.HTTP.request(method, url, {
-    body,
-    headers,
-    responseType: "text",
-    timeout: getTimeout(),
-    // No automatic 429/5xx retries (see base-client.ts httpGet).
-    errorDelayMax: 0,
-    noRetryOnThrottle: true,
-    ...(session.userContextId ? { userContextId: session.userContextId } : {}),
-  } as any);
-  if (resp.status >= 200 && resp.status < 300) return resp.responseText;
-  throw new Error(`HTTP ${resp.status}: ${resp.statusText}`);
+  return fetchText(url, undefined, { body, headers, signal: session.signal, userContextId: session.userContextId });
 }
 
-function getTimeout(): number {
-  try {
-    const secs = Zotero.Prefs.get("InstantCite.searchTimeout");
-    if (typeof secs === "number" && secs >= 1 && secs <= 30) return secs * 1000;
-  } catch { /* ignore */ }
-  return 15000;
-}
+/** "1-10 din 43" in the search page's navigation message; "1-10 din 2.000" from a thousand on. */
+const NAVIGATION = /id="navigationMessage"[^>]*>\s*\d+\s*-\s*\d+\s+\S+\s+(\d+(?:[.,\u00a0]\d{3})*)/;
 
-/** "1-10 din 43" in the search page's navigation message. */
 export function parseTotalCount(html: string): number {
-  const m = html.match(/id="navigationMessage"[^>]*>\s*\d+\s*-\s*\d+\s+\S+\s+(\d+)/);
-  return m ? parseInt(m[1], 10) : 0;
+  const m = html.match(NAVIGATION);
+  return m ? parseInt(m[1].replace(/\D/g, ""), 10) : 0;
 }
 
 /** Map each DWR callback id to its decoded string result. */

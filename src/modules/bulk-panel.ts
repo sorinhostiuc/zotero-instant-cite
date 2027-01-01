@@ -22,6 +22,8 @@ export interface BulkHost {
   isSelected(paper: PaperResult): boolean;
   /** The same path as ticking a result card; `page` is the one typed after its identifier */
   select(paper: PaperResult, on: boolean, page?: string): void;
+  /** The identifier of a work already selected was given with a page */
+  givePage(paper: PaperResult, page: string): void;
   /** Several changes to the selection, drawn once */
   batch(change: () => void): void;
   /** Put these selected papers in this order */
@@ -219,6 +221,10 @@ export function setupBulk(win: Window, host: BulkHost): BulkPanel {
   const actions = el("div", "bulk-actions");
   actions.append(stop, retry, online, back);
   const list = el("div", "bulk-list");
+  // Has the focus until the user moves it: a second Enter must neither leave the list nor untick its first row
+  list.tabIndex = -1;
+  list.setAttribute("role", "group");
+  list.setAttribute("aria-label", "References found");
   panel.append(summary, note, actions, list);
 
   const active = () => !panel.hidden;
@@ -229,7 +235,7 @@ export function setupBulk(win: Window, host: BulkHost): BulkPanel {
   function searchOnline(entries: BulkEntry[]) {
     for (const e of entries) allowed.add(e.text!);
     run!.retry(entries.map(e => e.key));
-    if (!list.contains(doc.activeElement)) back.focus();
+    if (!list.contains(doc.activeElement)) list.focus();
   }
 
   function deps(): BulkDeps {
@@ -279,8 +285,7 @@ export function setupBulk(win: Window, host: BulkHost): BulkPanel {
       if (!(win as any).closed) update();
     });
     update();
-    list.querySelector<HTMLElement>("input, button, summary")?.focus();
-    if (!list.contains(doc.activeElement)) back.focus();
+    list.focus();
   }
 
   function close() {
@@ -322,7 +327,10 @@ export function setupBulk(win: Window, host: BulkHost): BulkPanel {
         if (entry.state !== "library" && entry.state !== "online") continue;
         if (offered.has(key) || !entry.paper) continue;
         offered.add(key);
-        if (host.isSelected(entry.paper)) continue;
+        if (host.isSelected(entry.paper)) {
+          if (page) host.givePage(entry.paper, page);
+          continue;
+        }
         host.select(entry.paper, true, page);
         ticked.set(key, entry.paper);
       }
@@ -516,7 +524,8 @@ export function setupBulk(win: Window, host: BulkHost): BulkPanel {
     }
     // Only a paste that is the whole query
     if ((input.selectionEnd ?? 0) - (input.selectionStart ?? 0) !== input.value.length) return;
-    const identifier = identifierIn(pasted, extraction);
+    // An ISBN without a label is taken for one only when it is the whole text, here but for the page
+    const identifier = identifierIn(pasted, extraction) ?? (given && detectQueryType(given.query).type === "ISBN" ? given.query : undefined);
     if (!identifier) return;
     e.preventDefault();
     close();

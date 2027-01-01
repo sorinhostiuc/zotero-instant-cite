@@ -9,6 +9,8 @@ vi.mock("../src/modules/search-orchestrator", () => ({
   orchestrateSearch: vi.fn(async () => ({
     papers: state.papers, totalCount: state.papers.length, sourceCounts: {}, searchTimeMs: 1, errors: [],
   })),
+  lookupIdentifiers: vi.fn(async (_kind: string, values: string[]) => new Map(values.map(v =>
+    [v, { results: state.papers.filter(p => [p.pmcid, p.doi].includes(v)), failed: [] }]))),
 }));
 vi.mock("../src/modules/api/zotero-local", async (original) => ({ ...(await original<any>()), searchZoteroLocal: vi.fn() }));
 vi.mock("../src/modules/zotero-bridge", () => ({
@@ -1854,7 +1856,182 @@ describe("A page typed after the search", () => {
     expect((doc.getElementById("bulk-panel") as any).hidden).toBe(false);
     expect(doc.activeElement).not.toBe(field(doc));
     expect(press(doc.activeElement!, true)).toBe(true);
-    expect(press(doc.activeElement!)).toBe(false);
+    // A second Enter, pressed apart: nothing under it to press or untick
+    press(doc.activeElement!);
+    expect((doc.getElementById("bulk-panel") as any).hidden).toBe(false);
+    expect(doc.activeElement!.matches("button, input, summary")).toBe(false);
+  });
+
+  /** A paste over the whole field, as the browser does it when the add-on leaves it alone */
+  async function pasteAll(doc: Document, text: string) {
+    const e = new (doc.defaultView as any).Event("paste", { bubbles: true, cancelable: true });
+    e.clipboardData = { getData: (type: string) => type === "text/plain" ? text : "" };
+    field(doc).dispatchEvent(e);
+    if (!e.defaultPrevented) { enter(doc, text, "insertFromPaste", true); (doc.getElementById("search-btn") as any).click(); }
+    await tick(); await tick();
+  }
+  const WORK = { authors: [], year: 2020, isOpenAccess: false, sources: ["CrossRef"], ...A, pmid: "33782057", pmcid: "PMC7654321" };
+  const locator = (doc: Document) => rows(doc)[0].querySelector(".locator-input") as HTMLInputElement;
+  const NAMES = ["10.1234/abc", "https://doi.org/10.1234/abc", "PMID: 33782057", "PMC7654321"];
+
+  it.each(NAMES)("goes to the work already chosen without one, named by %s", async (name) => {
+    const { doc, io } = await open([]);
+    await search(doc, [WORK], "alpha");
+    expect(pages(doc)).toEqual([""]);
+    await pasteAll(doc, name + " p. 45");
+    expect(pages(doc)).toEqual(["45"]);
+    await insert(doc);
+    expect(io.citation.citationItems).toHaveLength(1);
+    expect(io.citation.citationItems[0]).toMatchObject({ locator: "45", label: "page" });
+  });
+
+  it.each(NAMES)("is replaced by the one of the same work given next, named by %s", async (name) => {
+    const { doc } = await open([]);
+    state.papers = [WORK] as any;
+    await pasteAll(doc, name + " p. 45");
+    expect(pages(doc)).toEqual(["45"]);
+    await pasteAll(doc, name + " p. 46");
+    expect(pages(doc)).toEqual(["46"]);
+    // The name alone says nothing about the page
+    await pasteAll(doc, name);
+    expect(pages(doc)).toEqual(["46"]);
+  });
+
+  it.each(NAMES)("does not replace the one typed in the list, for a work named by %s", async (name) => {
+    const { doc } = await open([]);
+    state.papers = [WORK] as any;
+    await pasteAll(doc, name + " p. 45");
+    type(locator(doc), "99");
+    await pasteAll(doc, name + " p. 46");
+    expect(pages(doc)).toEqual(["99"]);
+  });
+
+  it("stays with its work when the next identifier names another", async () => {
+    const { doc } = await open([]);
+    state.papers = [WORK] as any;
+    await pasteAll(doc, "10.1234/abc p. 45");
+    state.papers = [{ ...WORK, ...B, pmid: undefined, pmcid: "PMC1" }] as any;
+    await pasteAll(doc, "10.1234/abd p. 7");
+    expect(pages(doc)).toEqual(["45", "7"]);
+  });
+
+  it("goes to the chosen work also when it is inserted without a new search", async () => {
+    const { doc, io } = await open([]);
+    await search(doc, [WORK], "alpha");
+    enter(doc, "10.1234/abc p. 45", "insertText", true);
+    await insert(doc);
+    expect(io.citation.citationItems.map((c: any) => c.locator)).toEqual(["45"]);
+  });
+
+  it.each([["consent p. 45", "45"], ["consent", ""]])("erased from the text, gives way to what the work had: %s", async (words, had) => {
+    const { doc } = await open([]);
+    enter(doc, words);
+    await search(doc, [WORK], words);
+    enter(doc, "10.1234/abc p. 46", "insertText", true);
+    await search(doc, [WORK], "10.1234/abc p. 46");
+    expect(pages(doc)).toEqual(["46"]);
+    enter(doc, "10.1234/abc", "deleteContentBackward");
+    await search(doc, [WORK], "10.1234/abc");
+    expect(pages(doc)).toEqual([had]);
+    enter(doc, "10.1234/abc p. 47");
+    await search(doc, [WORK], "10.1234/abc p. 47");
+    expect(pages(doc)).toEqual(["47"]);
+  });
+
+  it.each([["consent p. 45", true], ["consent p. 45", false], ["consent", true], ["consent", false]] as const)(
+    "erased, gives way to the one just before it, also when another search stood between: %s, pasted: %s", async (words, paste) => {
+    const { doc } = await open([]);
+    enter(doc, words);
+    await search(doc, [WORK], words);
+    const next = async (text: string, papers: any[]) => {
+      state.papers = papers;
+      if (paste) return pasteAll(doc, text);
+      enter(doc, text, "insertText", true);
+      await search(doc, papers, text);
+    };
+    await next("10.1234/abc p. 46", [WORK]);
+    await next("zeta", []);
+    await next("10.1234/abc p. 47", [WORK]);
+    expect(pages(doc)).toEqual(["47"]);
+    enter(doc, "10.1234/abc", "deleteContentBackward");
+    await search(doc, [WORK], "10.1234/abc");
+    expect(pages(doc)).toEqual(["46"]);
+  });
+
+  it.each(["", "p. 44", "p. 45"])("erased after a paste over the whole text, gives way to the one pasted before: first %s", async (first) => {
+    const { doc } = await open([]);
+    state.papers = [WORK] as any;
+    await pasteAll(doc, ("10.1234/abc " + first).trim());
+    await pasteAll(doc, "10.1234/abc p. 45");
+    await pasteAll(doc, "10.1234/abc p. 46");
+    enter(doc, "10.1234/abc", "deleteContentBackward");
+    await search(doc, [WORK], "10.1234/abc");
+    expect(pages(doc)).toEqual(["45"]);
+  });
+
+  it("follows the text after it reached the chosen work", async () => {
+    const { doc } = await open([]);
+    await search(doc, [WORK], "alpha");
+    await pasteAll(doc, "10.1234/abc p. 45");
+    enter(doc, "10.1234/abc p. 4");
+    enter(doc, "10.1234/abc p. 47");
+    await search(doc, [WORK], "10.1234/abc p. 47");
+    expect(pages(doc)).toEqual(["47"]);
+  });
+
+  const book = (id: string, title: string, more = {}) =>
+    ({ authors: [], year: 2020, isOpenAccess: false, sources: ["OpenLibrary"], id, title, isbn: "9783161484100", itemType: "book", ...more });
+
+  it.each(["iota", "iota p. 12"])("of a book does not go to its chapter, chosen by %s", async (words) => {
+    const { doc } = await open([]);
+    enter(doc, words);
+    await search(doc, [book("z:chapter", "Iota chapter", { itemType: "bookSection" })], words);
+    const before = pages(doc);
+    state.papers = [book("z:book", "Handbook of tests"), book("z:chapter", "Iota chapter", { itemType: "bookSection" })] as any;
+    await pasteAll(doc, "978-3-16-148410-0 p. 45");
+    expect(pages(doc)).toEqual(before);
+    const card = [...doc.querySelectorAll("#results-container .result-card")].find(c => c.textContent!.includes("Handbook"))!;
+    box(card).click();
+    expect(pages(doc)).toEqual([...before, "45"]);
+  });
+
+  it("goes to the volume ticked, not to the one chosen before under the same ISBN", async () => {
+    const { doc } = await open([]);
+    await search(doc, [book("z:1", "Handbook: theory", { volume: "1" })], "handbook theory");
+    state.papers = [book("z:1", "Handbook: theory", { volume: "1" }), book("z:2", "Handbook: practice", { volume: "2" })] as any;
+    await pasteAll(doc, "978-3-16-148410-0 p. 45");
+    expect(pages(doc)).toEqual([""]);
+    box([...doc.querySelectorAll("#results-container .result-card")].find(c => c.textContent!.includes("practice"))!).click();
+    expect(pages(doc)).toEqual(["", "45"]);
+  });
+
+  it.each(["978-3-16-148410-0", "9783161484100", "316148410X", "3-16-148410-X"])("goes to the book already chosen, its ISBN only pasted: %s", async (isbn) => {
+    const { doc } = await open([]);
+    await search(doc, [book("z:book", "Handbook of tests")], "handbook");
+    state.papers = [book("z:book", "Handbook of tests")] as any;
+    const e = new (doc.defaultView as any).Event("paste", { bubbles: true, cancelable: true });
+    e.clipboardData = { getData: (type: string) => type === "text/plain" ? isbn + " p. 45" : "" };
+    field(doc).select();
+    field(doc).dispatchEvent(e);
+    expect(e.defaultPrevented).toBe(true);
+    await tick(); await tick();
+    expect(pages(doc)).toEqual(["45"]);
+  });
+
+  it("goes to the book already chosen, named by its ISBN", async () => {
+    const { doc } = await open([]);
+    await search(doc, [book("z:book", "Handbook of tests")], "handbook");
+    state.papers = [book("z:book", "Handbook of tests")] as any;
+    await pasteAll(doc, "978-3-16-148410-0 p. 45");
+    expect(pages(doc)).toEqual(["45"]);
+  });
+
+  it("is not guessed when two chosen volumes share the ISBN", async () => {
+    const { doc } = await open([]);
+    const volume = (id: string, title: string) => ({ authors: [], year: 2020, isOpenAccess: false, sources: ["OpenLibrary"], id, title, isbn: "9783161484100", itemType: "book" });
+    for (const card of await search(doc, [volume("ol:1", "Volume one"), volume("ol:2", "Volume two")], "volume")) box(card).click();
+    await pasteAll(doc, "ISBN 978-3-16-148410-0 p. 45");
+    expect(pages(doc)).toEqual(["", ""]);
   });
 
   it("goes to one reference when the text comes back to its first page", async () => {

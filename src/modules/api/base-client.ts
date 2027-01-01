@@ -48,6 +48,10 @@ export class RequestCancelled extends Error {
 export interface FetchOptions {
   signal?: CancelSignal;
   headers?: Record<string, string>;
+  /** Sent with POST; without it the request is a GET */
+  body?: string;
+  /** The cookie jar of Zotero.HTTP.newCookieContext */
+  userContextId?: number;
 }
 
 /** The search a request belongs to, and what it asked for */
@@ -73,6 +77,15 @@ export function inScope<T>(inside: RequestScope, run: () => T): T {
 }
 
 /**
+ * For a source that needs several requests for one answer: what stops them, and a place to keep the
+ * answer as a whole. Call it before the first await of the source.
+ */
+export function wholeAnswer(key: string) {
+  scope?.urls.push(key);
+  return { signal: scope?.signal, cached: getCached(key), keep: (text: string) => putCached(key, text) };
+}
+
+/**
  * How each service is asked: requests at once, and at most `rate[0]` started in
  * any `rate[1]` ms. Their published limits, or less where none is published.
  */
@@ -94,6 +107,7 @@ const PROVIDERS: Record<string, Provider> = {
   "publications.europa.eu": { concurrency: 2, rate: [5, 1000] },
   "hudoc.echr.coe.int": { concurrency: 2, rate: [5, 1000] },
   "legis.medleg.ro": { concurrency: 2, rate: [5, 1000] },
+  "catalog.bcub.ro": { concurrency: 4, rate: [20, 1000] },          // up to four requests for one search
   "api.semanticscholar.org": { concurrency: 1, rate: [1, 1100] },
   "www.googleapis.com": { concurrency: 2, rate: [5, 1000] },
   "api.datacite.org": { concurrency: 3, rate: [5, 1000] },
@@ -226,20 +240,24 @@ export async function fetchXML(url: string, timeoutMs = getDefaultTimeout(), opt
 /** Only a reply that could be read is kept */
 async function fetchParsed<T>(url: string, timeoutMs: number, options: FetchOptions, parse: (text: string) => T): Promise<T> {
   const signal = options.signal ?? scope?.signal;
-  scope?.urls.push(url);
+  // What is posted is a part of the question
+  const key = options.body === undefined ? url : url + "?" + options.body;
+  scope?.urls.push(key);
   if (signal?.aborted) throw new RequestCancelled();
-  const cached = getCached(url);
+  const cached = getCached(key);
   if (cached !== undefined) return parse(cached);
-  const text = await httpGet(url, timeoutMs, signal, options.headers);
+  const text = await fetchText(url, timeoutMs, { ...options, signal });
   const parsed = parse(text);
-  putCached(url, text);
+  putCached(key, text);
   return parsed;
 }
 
-async function httpGet(url: string, timeoutMs: number, signal?: CancelSignal, headers?: Record<string, string>): Promise<string> {
+/** One request, its turn at the service awaited; the reply is not kept */
+export async function fetchText(url: string, timeoutMs = getDefaultTimeout(), options: FetchOptions = {}): Promise<string> {
+  const { signal } = options;
   const slot = await turn(url, signal);
   try {
-    const text = await send(url, timeoutMs, signal, headers);
+    const text = await send(url, timeoutMs, options);
     if (slot) note(slot.host);
     return text;
   } catch (e: any) {
@@ -251,7 +269,8 @@ async function httpGet(url: string, timeoutMs: number, signal?: CancelSignal, he
 }
 
 /** One request, given up when the signal says so or when the time is over */
-function send(url: string, timeoutMs: number, signal?: CancelSignal, headers?: Record<string, string>): Promise<string> {
+function send(url: string, timeoutMs: number, options: FetchOptions): Promise<string> {
+  const { signal } = options;
   return new Promise((resolve, reject) => {
     if (signal?.aborted) return reject(new RequestCancelled());
     let canceller: (() => void) | undefined;
@@ -272,7 +291,7 @@ function send(url: string, timeoutMs: number, signal?: CancelSignal, headers?: R
     const deadline = setTimeout(() => finish(() => { stop(); reject(new Error("Request timeout")); }), timeoutMs + 1000);
     signal?.addEventListener("abort", abort);
     inFlight.add(abort);
-    request(url, timeoutMs, headers, cancel => {
+    request(url, timeoutMs, options, cancel => {
       canceller = cancel;
       // Given up before the request got as far as this
       if (over) Promise.resolve().then(stop);
@@ -283,13 +302,16 @@ function send(url: string, timeoutMs: number, signal?: CancelSignal, headers?: R
 async function request(
   url: string,
   timeoutMs: number,
-  extra: Record<string, string> | undefined,
+  { headers: extra, body, userContextId }: FetchOptions,
   cancellerReceiver: (cancel: () => void) => void,
 ): Promise<string> {
+  const method = body === undefined ? "GET" : "POST";
   // Use Zotero.HTTP.request when available (handles proxies, certs, redirects natively)
   if (typeof Zotero !== "undefined" && Zotero.HTTP?.request) {
     try {
-      const resp = await Zotero.HTTP.request("GET", url, {
+      const resp = await Zotero.HTTP.request(method, url, {
+        ...(body === undefined ? {} : { body }),
+        ...(userContextId ? { userContextId } : {}),
         timeout: timeoutMs,
         headers: {
           "User-Agent": USER_AGENT,
@@ -323,7 +345,7 @@ async function request(
   // Fallback to XMLHttpRequest (test environment or if Zotero.HTTP unavailable)
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
-    xhr.open("GET", url, true);
+    xhr.open(method, url, true);
     xhr.timeout = timeoutMs;
     try { xhr.setRequestHeader("User-Agent", USER_AGENT); } catch (_) { /* forbidden in some contexts */ }
     xhr.setRequestHeader("Accept", "application/json, text/xml, */*");
@@ -338,7 +360,7 @@ async function request(
     xhr.onerror = () => reject(new Error("Network error"));
     xhr.ontimeout = () => reject(new Error("Request timeout"));
     cancellerReceiver(() => xhr.abort());
-    xhr.send();
+    xhr.send(body);
   });
 }
 
@@ -385,7 +407,7 @@ export async function fetchWithTimeout(
   _options: RequestInit = {},
   timeoutMs = getDefaultTimeout(),
 ): Promise<Response> {
-  const text = await httpGet(url, timeoutMs);
+  const text = await fetchText(url, timeoutMs);
   return {
     ok: true,
     status: 200,

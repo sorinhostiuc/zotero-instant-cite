@@ -70,7 +70,9 @@ let replacesAll: boolean | null = null;
 /** The page at the end of a pasted text: as a rule the pages of the article, not the page that is cited */
 let pastedText: string | null = null;
 /** The reference that got the page typed after the search text */
-let givenPage: { key: string; query: string; locator: string; before?: string } | null = null;
+let givenPage: { key: string; query: string; locator: string; before?: string; previous?: string } | null = null;
+/** The pages that came after an identifier or a search, by reference: another one may replace them, not those typed in the list */
+const searchedPages = new WeakMap<CitationProps, string>();
 /** The text a complete search answered */
 let fullQuery = "";
 let currentResults: OrchestratedResult | null = null;
@@ -718,7 +720,7 @@ function bulkHost(win: Window): Parameters<typeof setupBulk>[1] {
     select(paper, on, page) {
       if (on) {
         const props = getCitationProps(paper.id);
-        if (page && !props.locator && !originalCitationItems.has(paper.id)) Object.assign(props, { locator: page, label: "page" });
+        if (page && !props.locator && !originalCitationItems.has(paper.id)) setSearchedPage(paper.id, page);
         return setTicked(doc, paper.id, paper);
       }
       for (const [key, chosen] of [...selectedPapers]) {
@@ -728,6 +730,7 @@ function bulkHost(win: Window): Parameters<typeof setupBulk>[1] {
         setTicked(doc, key);
       }
     },
+    givePage: (paper, page) => { pageForChosen(doc, p => sameRecord(p, paper), page); },
     batch(change) {
       batching = true;
       try {
@@ -753,6 +756,8 @@ function bulkHost(win: Window): Parameters<typeof setupBulk>[1] {
     },
     searchText(text) {
       bulk?.close();
+      // Pasted over the whole text, this is another search: the page stays with the reference that has it
+      givenPage = null;
       search().value = text;
       pastedText = pastedReference(text);
       search().focus();
@@ -2527,6 +2532,16 @@ function sameWork(a: PaperResult, b: PaperResult): boolean {
   return (!!a.pmid && a.pmid === b.pmid) || isbnsOf(a.isbn).some(n => isbns.includes(n));
 }
 
+/** Surely the one that is meant: a chapter or another volume under the same ISBN is not */
+function sameRecord(a: PaperResult, b: PaperResult): boolean {
+  if (!sameWork(a, b)) return false;
+  const itemId = (a as any)._zoteroItemId;
+  return a.id === b.id || (!!itemId && itemId === (b as any)._zoteroItemId)
+    || (!!a.doi && !!b.doi) || (!!a.pmid && a.pmid === b.pmid)
+    || [a, b].every(p => ISBN_TYPES.includes(p.itemType ?? "")) && sameBook(a.title, b.title) && !otherEdition(a, b)
+      && (a.volume ?? "") === (b.volume ?? "");
+}
+
 /** The DOI, PMID, ISBN or OpenAlex ID a text stands for, or the one its link carries */
 function identifierOf(text: string): { type?: "DOI" | "PMID" | "ISBN" | "OPENALEX_ID"; value: string; ref?: string } {
   let { type, value } = detectQueryType(text);
@@ -2543,14 +2558,16 @@ function identifierOf(text: string): { type?: "DOI" | "PMID" | "ISBN" | "OPENALE
 /** What an ISBN can name; chapters carry the ISBN of their book */
 const ISBN_TYPES = ["book", "thesis", "report"];
 
+function hasIdentifier(p: PaperResult, type: string, value: string): boolean {
+  return type === "DOI" ? sameDoi(p.doi, value)
+    : type === "PMID" ? p.pmid === value
+    : type === "ISBN" ? ISBN_TYPES.includes(p.itemType ?? "") && isbnsOf(p.isbn).includes(isbnsOf(value)[0])
+    : p.openalexId?.toLowerCase() === value.toLowerCase();
+}
+
 /** The result with exactly this identifier; none when it fits works that differ */
 function exactResult(type: string, value: string): PaperResult | undefined {
-  const [isbn] = isbnsOf(value);
-  const exact = shownPapers.filter(p =>
-    type === "DOI" ? sameDoi(p.doi, value)
-      : type === "PMID" ? p.pmid === value
-      : type === "ISBN" ? ISBN_TYPES.includes(p.itemType ?? "") && isbnsOf(p.isbn).includes(isbn)
-      : p.openalexId?.toLowerCase() === value.toLowerCase());
+  const exact = shownPapers.filter(p => hasIdentifier(p, type, value));
   const best = exact.find(p => (p as any)._zoteroItemId) ?? exact[0];
   // Volumes and packages share an ISBN under titles that look alike
   const doubt = exact.some(p => p.conflicting || otherEdition(best, p)
@@ -2595,7 +2612,12 @@ function selectObviousResult(doc: Document, query: string, fields?: AdvancedFiel
     const [only] = shownPapers;
     if (shownPapers.length === 1 && only.id === currentResults.papers[0].id && !only.conflicting) pick = only;
   }
-  if (!pick || [...selectedPapers.values(), ...declined].some(p => sameWork(p, pick!))) return;
+  if (!pick) return;
+  if ([...selectedPapers.values(), ...declined].some(p => sameWork(p, pick!))) {
+    const page = typedPage(doc);
+    if (type && !typing && field === "search-input" && page) pageForChosen(doc, p => sameRecord(p, pick!), page.locator, page.query);
+    return;
+  }
 
   autoPick = { id: pick.id, field, text, ref, edited: false, words };
   givePage(doc, pick.id);
@@ -2668,7 +2690,7 @@ function givePage(doc: Document, key: string) {
   // "p. 45" for one result, then erased for another: the first keeps its page
   if (!page && givenPage && givenPage.key !== key && givenPage.query === searchText(doc)) {
     if (givenPage.before !== undefined && selectedPapers.has(givenPage.key) && holdsGivenPage()) {
-      getCitationProps(givenPage.key).locator = givenPage.before;
+      setSearchedPage(givenPage.key, givenPage.before);
     }
     givenPage = null;
   }
@@ -2680,15 +2702,44 @@ function givePage(doc: Document, key: string) {
     const { before, locator } = givenPage;
     if ((before ?? locator) === page.locator) {
       // The text is again what the first was chosen with
-      if (holdsGivenPage()) getCitationProps(givenPage.key).locator = page.locator;
+      if (holdsGivenPage()) setSearchedPage(givenPage.key, page.locator);
       givenPage = { ...givenPage, locator: page.locator, before: undefined };
       return;
     }
-    if (before !== undefined && holdsGivenPage()) getCitationProps(givenPage.key).locator = before;
+    if (before !== undefined && holdsGivenPage()) setSearchedPage(givenPage.key, before);
   }
-  props.locator = page.locator;
-  props.label = "page";
+  setSearchedPage(key, page.locator);
   givenPage = { key, query: page.query, locator: page.locator };
+}
+
+function setSearchedPage(key: string, locator: string) {
+  const props = Object.assign(getCitationProps(key), { locator, label: "page" });
+  searchedPages.set(props, locator);
+}
+
+/**
+ * An identifier with a page names a work that is chosen already: the page goes there, or
+ * replaces the one that came the same way. What the user typed in the list stays.
+ */
+function pageForChosen(doc: Document, matches: (paper: PaperResult) => boolean, locator: string, query?: string): boolean {
+  const keys = [...selectedPapers].filter(([, paper]) => matches(paper)).map(([key]) => key);
+  // Two volumes under one ISBN, or the same work cited twice: nobody can say which
+  if (keys.length !== 1) return false;
+  const [key] = keys;
+  const props = getCitationProps(key);
+  const previous = props.locator;
+  if (previous !== locator) {
+    if (previous && (props.label !== "page" || searchedPages.get(props) !== previous)) return true;
+    setSearchedPage(key, locator);
+    markCitationChanged();
+    keepDetailFocus(doc, () => updateSelectionCount(doc));
+  }
+  if (query !== undefined && searchedPages.get(props) === locator
+    && !(givenPage?.key === key && givenPage.query === query && givenPage.locator === locator)) {
+    givenPage = { key, query, locator, previous };
+  }
+  showPage(doc);
+  return true;
 }
 
 /** Still the page from the search field, not one the user changed in the list */
@@ -2710,12 +2761,17 @@ function syncPage(doc: Document) {
   const page = typedPage(doc);
   const query = searchText(doc);
   if (givenPage?.query === query && selectedPapers.has(givenPage.key)) {
-    const locator = page?.locator ?? "";
+    // Erased from the text, it gives way to the one it replaced
+    const locator = page?.locator ?? givenPage.previous ?? "";
     if (!holdsGivenPage() || locator === givenPage.locator) return;
-    getCitationProps(givenPage.key).locator = locator;
+    setSearchedPage(givenPage.key, locator);
     givenPage = { ...givenPage, locator, before: givenPage.before ?? givenPage.locator };
   } else {
-    if (!page || autoPick?.text !== query || !selectedPapers.has(autoPick.id)) return;
+    if (!page) return;
+    const { type, value } = identifierOf(query);
+    // An ISBN may also name another volume: the results tell
+    if (type && type !== "ISBN" && pageForChosen(doc, p => hasIdentifier(p, type, value), page.locator, query)) return;
+    if (autoPick?.text !== query || !selectedPapers.has(autoPick.id)) return;
     givePage(doc, autoPick.id);
     if (!givenPage) return;
   }

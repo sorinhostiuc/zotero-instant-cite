@@ -23,6 +23,8 @@ const hover = (uuid: string) => hovers.find(h => h.uuid === uuid)!.html;
 describe("BCUB DWR plumbing", () => {
   it("reads the total from the navigation message", () => {
     expect(parseTotalCount('<span id="navigationMessage">1-10 din 43</span>')).toBe(43);
+    expect(parseTotalCount('<span id="navigationMessage">\n1-10 din 2.000</span>')).toBe(2000);
+    expect(parseTotalCount('<span id="navigationMessage">1-10 din 1.234.567</span>')).toBe(1234567);
     expect(parseTotalCount("<p>Nu s-au găsit înregistrări</p>")).toBe(0);
   });
 

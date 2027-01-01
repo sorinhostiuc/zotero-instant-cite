@@ -55,9 +55,11 @@ beforeEach(() => {
     selected, searched, edited,
     isSelected: p => selected.has(p.id),
     select: (p, on) => { if (on) selected.set(p.id, p); else selected.delete(p.id); },
+    givePage: vi.fn(),
     batch: change => change(),
     order: (papers) => {
-      const kept = papers.filter(p => selected.has(p.id)).map(p => [p.id, p] as const);
+      const kept = [...[...selected.values()].filter(p => !papers.some(o => o.id === p.id)), ...papers.filter(p => selected.has(p.id))]
+        .map(p => [p.id, p] as const);
       selected.clear();
       for (const [k, p] of kept) selected.set(k, p);
     },
@@ -98,6 +100,17 @@ describe("a page after an identifier that opens the list", () => {
   };
   it("goes with a pasted PMCID", async () => expect(await given(() => paste("PMC7654321 p. 45"))).toEqual([[true, "45"]]));
   it("goes with a typed PMCID", async () => expect(await given(() => panel.takeQuery("PMC7654321", "45"))).toEqual([[true, "45"]]));
+  it("goes to the work selected before, and only once", async () => {
+    host.selected.set("x:10.1/a", paper("10.1/a"));
+    expect(await given(() => paste("PMC7654321 p. 45"))).toEqual([]);
+    panel.refresh();
+    expect(vi.mocked(host.givePage).mock.calls.map(([p, page]) => [p.doi, page])).toEqual([["10.1/a", "45"]]);
+  });
+  it("is not made up for a work selected before", async () => {
+    host.selected.set("x:10.1/a", paper("10.1/a"));
+    await given(() => paste("PMC7654321"));
+    expect(host.givePage).not.toHaveBeenCalled();
+  });
   it("goes to none of several", async () => {
     const pages = await given(() => paste("PMC7654321, PMC7654322 p. 45"));
     expect(pages).toEqual([[true, undefined], [true, undefined]]);
@@ -213,6 +226,23 @@ describe("list mode", () => {
     panel.close();
     expect([...host.selected.keys()]).toEqual(["zotero-local:7"]);
     expect(host.showBulk).toHaveBeenLastCalledWith(false);
+  });
+
+  it("keeps the focus where Enter does nothing, before and after the answers", async () => {
+    state.online = { "10.1000/aaa": [paper("10.1000/aaa")], "10.1000/bbb": [paper("10.1000/bbb")] };
+    paste("10.1000/aaa 10.1000/bbb");
+    const list = doc.querySelector(".bulk-list")!;
+    for (let i = 0; i < 2; i++) {
+      expect(doc.activeElement).toBe(list);
+      key(list, "Enter");
+      expect((doc.getElementById("bulk-panel") as any).hidden).toBe(false);
+      await tick();
+    }
+    expect(host.selected.size).toBe(2);
+    key(list, "ArrowDown");
+    expect(doc.activeElement).toBe(box(0));
+    key(box(0), "ArrowUp");
+    expect(doc.activeElement).toBe(input());
   });
 
   it("moves between rows with the arrows and offers a text search for what is missing", async () => {
