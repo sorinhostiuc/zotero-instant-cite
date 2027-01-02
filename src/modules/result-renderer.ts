@@ -123,7 +123,9 @@ function createResultCard(
   const meta = doc.createElement("div");
   meta.className = "result-meta";
   const parts: string[] = [];
-  if (paper.year) parts.push(String(paper.year));
+  const page = ["webpage", "blogPost"].includes(paper.zoteroJSON?.itemType) ? paper.zoteroJSON : undefined;
+  if (page) parts.push(page.date || "No date on the page");
+  else if (paper.year) parts.push(String(paper.year));
   const venue = paper.journal || paper.publisher;
   if (venue) parts.push(venue);
   // Volume + issue as "Vol. X(Issue Y)" or just "Vol. X" / "Issue Y"
@@ -132,6 +134,10 @@ function createResultCard(
   if (paper.issue) volIssue.push(`(${paper.issue})`);
   if (volIssue.length > 0) parts.push(volIssue.join(" "));
   if (paper.pages) parts.push(paper.pages);
+  if (page) {
+    if (!paper.authors.length) parts.unshift("No author on the page");
+    parts.push("Accessed today");
+  }
   meta.textContent = parts.join(" \u2022 ");
   content.appendChild(meta);
 

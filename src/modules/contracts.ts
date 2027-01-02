@@ -31,7 +31,8 @@ export interface DocumentContext {
   find(paper: PaperResult): CitedWork | undefined;
 }
 
-export type IdentifierKind = "DOI" | "PMID" | "PMCID" | "ISBN";
+/** URL: a web page that is itself the thing cited */
+export type IdentifierKind = "DOI" | "PMID" | "PMCID" | "ISBN" | "URL";
 
 export interface ExtractedId {
   kind: IdentifierKind;
@@ -52,6 +53,8 @@ export interface Extraction {
   duplicates: number;
   /** Lines or paragraphs that look like a reference and carry no identifier */
   loose: string[];
+  /** Links alone on a line under a reference that has its identifier: taken for its link, and the user is told */
+  unused?: string[];
 }
 
 /** library, online: exact and verified. ambiguous: the user must choose. missing: no service knows it. failed: a service did not answer */

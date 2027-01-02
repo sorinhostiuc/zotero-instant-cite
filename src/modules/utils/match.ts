@@ -2,6 +2,7 @@
 
 import type { PaperResult } from "../api/types";
 import type { IdentifierKind } from "../contracts";
+import { urlMatchKey } from "./url-identifiers";
 import { foldLetters, normalizeDoi, sameDoi, titleConflict, titlesAgree } from "./doi";
 import { isCorporateAuthor, parseAuthorName } from "./names";
 
@@ -253,6 +254,7 @@ export function isExactMatch(paper: PaperResult, kind: IdentifierKind, value: st
     case "DOI": return sameDoi(paper.doi, value);
     case "PMID": return !!digits(value) && digits(paper.pmid) === digits(value);
     case "PMCID": return !!digits(value) && digits(paper.pmcid) === digits(value);
+    case "URL": return !!paper.url && urlMatchKey(paper.url) === urlMatchKey(value);
     case "ISBN": return ISBN_TYPES.includes(paper.itemType ?? "")
       && isbnCores(value).some(n => isbnCores(paper.isbn).includes(n));
   }

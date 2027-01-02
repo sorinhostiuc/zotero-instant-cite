@@ -262,6 +262,22 @@ describe("Citing papers already in the library without authors", () => {
     expect(saves).toBe(0);
   });
 
+  it("the same when the window tells only later that it was closed", async () => {
+    own(0); own(1);
+    const { io, win } = await citation([paper(0), paper(1)]);
+    button(win, "add-cite-btn").click();
+    const ask = await question();
+    const tell = win.dispatchEvent.bind(win), late: Event[] = [];
+    win.dispatchEvent = (e: Event) => e.type === "unload" ? !!late.push(e) : tell(e);
+    win.close();
+    await until(() => ask.closed);
+    await tick(30);
+    expect(io.accept).not.toHaveBeenCalled();
+    late.forEach(tell);
+    expect(io.cancel).toHaveBeenCalledTimes(1);
+    expect([saves, io.accept.mock.calls.length]).toEqual([0, 0]);
+  });
+
   it("one paper, silent: written with a journal, then cited", async () => {
     state.mode = "silent";
     const item = own(0);

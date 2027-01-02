@@ -79,6 +79,21 @@ const paste = (text: string) => {
   input().dispatchEvent(e);
   return e.defaultPrevented;
 };
+/** What Windows does when another program holds the clipboard: nothing for the add-on, and then the text in the field */
+const latePaste = (text: string, before = "") => {
+  input().value = before;
+  input().setSelectionRange(before.length, before.length);
+  const held = paste("");
+  input().value = before + text.replace(/\n/g, " ");
+  const e = new win.Event("input", { bubbles: true });
+  Object.assign(e, { inputType: "insertFromPaste", data: text });
+  let searched = false;
+  const other = () => { searched = true; };
+  input().addEventListener("input", other);
+  input().dispatchEvent(e);
+  input().removeEventListener("input", other);
+  return { held, searched };
+};
 const rows = () => [...doc.querySelectorAll<HTMLElement>(".bulk-row")];
 const box = (i: number) => rows()[i].querySelector<HTMLInputElement>(".bulk-checkbox")!;
 const named = (label: string) => [...doc.querySelectorAll<HTMLButtonElement>("#bulk-panel button")].find(b => b.textContent === label && !b.hidden)!;
@@ -268,5 +283,31 @@ describe("list mode", () => {
     expect([...found.keys()].sort()).toEqual(["DOI:10.1000/a", "ISBN:9780306406157", "PMCID:pmc8005924", "PMID:33782057"]);
     expect(found.get("PMCID:pmc8005924")![0].pmcid).toBe("PMC8005924");
     expect((globalThis as any).Zotero.DB.queryAsync).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("A paste the clipboard did not hand over", () => {
+  it("opens the list when the text reaches the field, and is not searched as typed", () => {
+    expect(latePaste("10.1234/a1\n10.1234/b2")).toEqual({ held: false, searched: false });
+    expect(rows().length).toBe(2);
+    expect(input().value).toBe("");
+  });
+  it("leaves ordinary words, and an identifier pasted after other words, to the search", () => {
+    expect(latePaste("informed consent").searched).toBe(true);
+    expect(latePaste("10.1234/a1", "consent ").searched).toBe(true);
+    expect(rows().length).toBe(0);
+    expect(input().value).toBe("consent 10.1234/a1");
+  });
+  it("finds the one identifier among words, and leaves a bare one to the search, which knows it", () => {
+    expect(latePaste("as shown in doi:10.1000/abc, see there").searched).toBe(false);
+    expect(host.searched).toEqual(["10.1000/abc"]);
+    expect(latePaste("https://doi.org/10.1000/abc").searched).toBe(true);
+    expect(rows().length).toBe(0);
+  });
+  it("does not take later typing for that paste", () => {
+    paste("");
+    input().value = "10.1234/a1 10.1234/b2";
+    input().dispatchEvent(new win.Event("input", { bubbles: true }));
+    expect(rows().length).toBe(0);
   });
 });

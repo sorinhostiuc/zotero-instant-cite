@@ -3,6 +3,7 @@
  * of an identifier is uncertain, the other readings go into `alternatives`.
  */
 import type { ExtractedId, Extraction, IdentifierKind } from "../contracts";
+import { ACCESS, LINK, linkAlone, onlyLabels, trimLink } from "./link-text";
 import { safeDecode, trimDoiTail } from "./doi";
 import { normalizeISBN } from "./query-detector";
 import { cleanDoiCandidate } from "./url-identifiers";
@@ -540,9 +541,11 @@ export function looksLikeReference(line: string): boolean {
   return AUTHORS_FIRST.test(text) || JOURNAL.test(text);
 }
 
+interface Unit { text: string; start: number; end: number }
+
 /** Lines, with those of one wrapped reference put back together */
-function units(text: string): Array<{ text: string; start: number; end: number }> {
-  const out: Array<{ text: string; start: number; end: number }> = [];
+function units(text: string): Unit[] {
+  const out: Unit[] = [];
   let at = 0;
   let open = false;
   for (const line of text.split("\n")) {
@@ -570,6 +573,59 @@ function units(text: string): Array<{ text: string; start: number; end: number }
 }
 
 // ---------------------------------------------------------------------------
+// Web pages
+
+/** Volume, issue or pages: the link of such a reference leads to an article, which has better sources than its page */
+const IN_A_JOURNAL = /\d\s?\(\d+\)|(?<!\p{L})(?:vol|no|nr|pp?)\.\s?\d|;\s?\d+\s?[:(]|(?<!\p{L})(?:journal|revista)(?!\p{L})/iu;
+
+/**
+ * Links that are themselves what is cited: alone on their line, or in a
+ * reference that says where and when the page was read. Any other link in a
+ * text is left alone.
+ */
+/** "Imagine preluată de la …", "Figure 2. … Available from: …": where a picture comes from, not a reference */
+const CAPTION = /^[\s\p{P}]*(?:(?:sursa|source|credite?|copyright)\s+(?:of\s+)?(?:the\s+)?(?:imagin|foto|fig|image|photo|picture|grafic|tabel|table)|(?:(?:supplementary|supplemental|suplimentar[aă]?|extended\s+data|online|e(?=fig|tab))\s*)?(?:fig(?:ur[aăe]|ure)?|tab(?:el(?:ul)?|le)|imagine[a]?|foto(?:grafi[ae])?|image|photo(?:graph)?|schem[aă]|grafic(?:ul)?|chart)(?!\p{L})[.:]?\s*(?:[SA]?\d|(?:preluat|adaptat|reprodus|disponibil|taken|adapted|reproduced|retrieved|available|from|sursa|source|credit)))/iu;
+
+function findPages(text: string, all: Unit[], named: Found[], unused: string[]): Found[] {
+  const found: Found[] = [];
+  const others = blank(text, named);
+  for (const unit of all) {
+    const rest = others.slice(unit.start, unit.end);
+    if (!/https?:\/\/|www\./i.test(rest)) continue;
+    const inside = named.filter(n => n.start < unit.end && n.end > unit.start);
+    const nothingElse = (s: string) =>
+      onlyLabels(s.replace(new RegExp(MARKER.source, "gm"), " ").replace(LINK, " ").replace(/\b(?:doi|pmid|pmcid|isbn)\b/gi, " "));
+    if (!nothingElse(rest)) {
+      // Identifiers alone on the lines around a reference to a page are other items of the list
+      let at = unit.start;
+      const own = rest.split("\n").filter(line => {
+        const [start, end] = [at, at + line.length];
+        at = end + 1;
+        return !(inside.some(n => n.start < end && n.end > start) && nothingElse(line));
+      }).join("\n");
+      if (own.includes("\u0001") || CAPTION.test(own.replace(MARKER, "")) || !ACCESS.test(own) || IN_A_JOURNAL.test(own.replace(LINK, " "))) {
+        for (const line of rest.split("\n")) {
+          const link = line.includes("\u0001") ? undefined : linkAlone(line.replace(MARKER, ""));
+          if (link) unused.push(link);
+        }
+        continue;
+      }
+    }
+    each(new RegExp(LINK.source, "gi"), rest, (m) => {
+      const value = trimLink(m[0]);
+      // "https://doi.org/" left of a DOI, or a search page typed without an address
+      if (!/^https?:\/\/[^/\s]+\.\p{L}{2,}(?:[:/?#]|$)/iu.test(value) || /^https?:\/\/(?:dx\.)?doi\.org\b/i.test(value)) return;
+      const start = unit.start + m.index;
+      // The link an identifier was read from names that work
+      if (inside.some(n => n.start < start + m[0].length && n.end > start)) return;
+      found.push({ kind: "URL", value, start, end: start + m[0].length });
+    });
+  }
+  // One link and nothing else is an ordinary search
+  return found.length === 1 && !named.length && linkAlone(text) ? [] : found;
+}
+
+// ---------------------------------------------------------------------------
 
 export function extractIdentifiers(input: string): Extraction {
   const clean = readText(String(input ?? ""));
@@ -579,7 +635,10 @@ export function extractIdentifiers(input: string): Extraction {
   const pmcids = findPmcids(others);
   const pmids = findPmids(others);
   const isbns = findIsbns(blank(others, [...pmcids, ...pmids]));
-  const found = [...dois, ...pmids, ...pmcids, ...isbns].sort((a, b) => a.start - b.start);
+  const all = units(text);
+  const unused: string[] = [];
+  const named = [...dois, ...pmids, ...pmcids, ...isbns];
+  const found = [...named, ...findPages(text, all, named, unused)].sort((a, b) => a.start - b.start);
 
   const ids: ExtractedId[] = [];
   const seen = new Map<string, { id: ExtractedId; at: number }>();
@@ -604,10 +663,12 @@ export function extractIdentifiers(input: string): Extraction {
 
   const loose: string[] = [];
   let next = 0;
-  for (const unit of units(text)) {
+  for (const unit of all) {
     while (next < found.length && found[next].end <= unit.start) next++;
     if (next < found.length && found[next].start < unit.end) continue;
     if (looksLikeReference(unit.text)) loose.push(unit.text.replace(MARKER, ""));
   }
-  return { ids, duplicates, loose: [...new Set(loose)] };
+  const taken = new Set(ids.map(i => i.value));
+  const left = [...new Set(unused)].filter(link => !taken.has(link));
+  return { ids, duplicates, loose: [...new Set(loose)], ...(left.length ? { unused: left } : {}) };
 }

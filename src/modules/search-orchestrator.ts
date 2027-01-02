@@ -784,6 +784,21 @@ export async function lookupIdentifiers(
         v => searchEuropePMC({ query: `PMCID:${v.toUpperCase().replace(/[^A-Z0-9]/g, "")}`, maxResults: 2 }),
         (p, v) => isExactMatch(p, "PMCID", v));
     }
+  } else if (kind === "URL") {
+    await Promise.all(values.map(async (url) => {
+      const { pii } = identifiersFromURL(url);
+      if (pii && enabled.has("CrossRef")) await ask("CrossRef", [url], () => lookupCrossRefPII(pii));
+      if (found.get(url)!.results.length || signal?.aborted) return;
+      const owner = serviceOfPage(url);
+      if (owner && !enabled.has(owner)) {
+        refused = owner;
+        return;
+      }
+      await ask("Web", [url], async () => {
+        const answer = await translateWebPage(url, { allows: source => enabled.has(source), ask: () => false });
+        return { ...answer, results: answer.results.map(p => ({ ...p, unverified: answer.notice })) };
+      });
+    }));
   } else {
     const catalogues = { OpenLibrary: searchOpenLibrary, BCUB: searchBCUB, CrossRef: searchCrossRef };
     await Promise.all(allowed(Object.keys(catalogues)).map(source =>

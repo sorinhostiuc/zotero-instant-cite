@@ -9,6 +9,7 @@ import { localKey, startBulk, type BulkDeps, type Wanted } from "./bulk-resolver
 import { normalizeTitle } from "./utils/doi";
 import { extractIdentifiers } from "./utils/identifier-extractor";
 import { pastedPage } from "./utils/typed-locator";
+import { urlMatchKey } from "./utils/url-identifiers";
 import { detectQueryType, normalizeISBN } from "./utils/query-detector";
 import { sortByProvenance } from "./utils/document-priority";
 import { getSearchableLibraryIDs, zoteroItemToPaperResult } from "./api/zotero-local";
@@ -114,6 +115,22 @@ export async function findInLibrary(wanted: Wanted[]): Promise<Map<string, Paper
     }
   }
 
+  const links = wanted.filter(w => w.kind === "URL");
+  if (links.length) {
+    const saved: any[] = (await (Zotero.DB as any).queryAsync(
+      "SELECT itemID, value FROM items JOIN itemData USING (itemID) JOIN itemDataValues USING (valueID) "
+      + `WHERE fieldID = ? AND libraryID IN (${libraries.map(() => "?").join()}) AND itemID NOT IN (SELECT itemID FROM deletedItems)`,
+      [url, ...libraries],
+    )) ?? [];
+    for (const { kind, value } of links) {
+      const key = localKey(kind, value);
+      for (const row of saved.filter(r => urlMatchKey(String(r.value)) === urlMatchKey(value))) {
+        const hit = found.get(row.itemID) ?? { keys: new Set<string>() };
+        found.set(row.itemID, { ...hit, keys: hit.keys.add(key) });
+      }
+    }
+  }
+
   const out = new Map<string, PaperResult[]>();
   if (found.size === 0) return out;
   const items = await Zotero.Items.getAsync([...found.keys()]);
@@ -182,6 +199,8 @@ export function setupBulk(win: Window, host: BulkHost): BulkPanel {
   /** Another list, or none: what the one before still reports is dropped */
   let generation = 0;
   let text = "";
+  /** Links left out of the list */
+  let unused: string[] = [];
   /** The page typed after a single identifier */
   let page: string | undefined;
   /** What this list ticked, by entry: undone when the entry turns out otherwise */
@@ -273,6 +292,7 @@ export function setupBulk(win: Window, host: BulkHost): BulkPanel {
   function open(extraction: Extraction, from: string, locator?: string) {
     close();
     text = from;
+    unused = extraction.unused ?? [];
     page = extraction.ids.length + extraction.loose.length === 1 ? locator : undefined;
     input.value = "";
     panel.hidden = false;
@@ -359,6 +379,7 @@ export function setupBulk(win: Window, host: BulkHost): BulkPanel {
       counts.push([plural(entries.length - identifiers, "reference") + " without identifier", null]);
     }
     if (run.duplicates) counts.push([plural(run.duplicates, "duplicate") + " removed", null]);
+    if (unused.length) counts.push([plural(unused.length, "link") + " not used", null]);
     for (const [states, label] of COUNTED) {
       const n = entries.filter(e => states.includes(e.state)).length;
       if (n || label === "failed" || label === "missing") counts.push([n + " " + label, states]);
@@ -374,6 +395,7 @@ export function setupBulk(win: Window, host: BulkHost): BulkPanel {
           filter = states && filter?.[0] !== states[0] ? states : null;
           draw();
         }, "bulk-count");
+        if (label.endsWith("not used")) chip.title = "Under a reference that has its identifier. To cite one, leave an empty line above it:\n" + unused.join("\n");
         chip.setAttribute("aria-pressed", String(!!states && filter?.[0] === states[0]));
         summary.appendChild(chip);
       }
@@ -446,7 +468,7 @@ export function setupBulk(win: Window, host: BulkHost): BulkPanel {
     const [symbol, label] = STATES[entry.state];
     const state = el("span", "bulk-state", symbol + " " + label);
     const what = el("span", "bulk-title", paper ? describe(paper)
-      : entry.text ?? entry.id!.kind + " " + entry.id!.value);
+      : entry.text ?? (entry.id!.kind === "URL" ? "" : entry.id!.kind + " ") + entry.id!.value);
     box.setAttribute("aria-label", `${index + 1}. ${label}: ${what.textContent}`);
     main.append(box, el("span", "bulk-number", index + 1 + "."), state, what);
     if (cited) main.append(el("span", "bulk-cited", "Cited in this document"));
@@ -513,26 +535,41 @@ export function setupBulk(win: Window, host: BulkHost): BulkPanel {
     return around.length >= 25 ? around : entry.id.value;
   }
 
-  input.addEventListener("paste", (e: ClipboardEvent) => {
-    const pasted = e.clipboardData?.getData("text/plain") ?? "";
+  /** A pasted list, or an identifier that is the whole query (`whole`); false for anything else */
+  function takePaste(pasted: string, whole: boolean): boolean {
     const extraction = extractIdentifiers(pasted);
     const given = pastedPage(pasted);
     if (isList(extraction)) {
-      e.preventDefault();
       open(extraction, pasted, given?.locator);
-      return;
+      return true;
     }
-    // Only a paste that is the whole query
-    if ((input.selectionEnd ?? 0) - (input.selectionStart ?? 0) !== input.value.length) return;
+    if (!whole) return false;
     // An ISBN without a label is taken for one only when it is the whole text, here but for the page
     const identifier = identifierIn(pasted, extraction) ?? (given && detectQueryType(given.query).type === "ISBN" ? given.query : undefined);
-    if (!identifier) return;
-    e.preventDefault();
+    if (!identifier) return false;
     close();
     host.searchText(given ? identifier + " " + given.tail : identifier);
+    return true;
+  }
+
+  /** Windows did not hand the clipboard over, held by another program just then; yet the text can reach the field */
+  let unread: { whole: boolean } | null = null;
+
+  input.addEventListener("paste", (e: ClipboardEvent) => {
+    const pasted = e.clipboardData?.getData("text/plain") ?? "";
+    const whole = (input.selectionEnd ?? 0) - (input.selectionStart ?? 0) === input.value.length;
+    unread = pasted ? null : { whole };
+    if (pasted && takePaste(pasted, whole)) e.preventDefault();
   });
 
-  input.addEventListener("input", () => { if (active()) close(); });
+  input.addEventListener("input", (e) => {
+    const { inputType, data } = e as InputEvent;
+    const late = inputType === "insertFromPaste" ? unread : null;
+    unread = null;
+    // `data` keeps the line breaks, which the field does not. Taken here, it is not a search typed in the field too
+    if (late && takePaste(data || (late.whole ? input.value : ""), late.whole)) return e.stopImmediatePropagation();
+    if (active()) close();
+  });
 
   input.addEventListener("keydown", (e: KeyboardEvent) => {
     if (!active() || e.key !== "ArrowDown") return;

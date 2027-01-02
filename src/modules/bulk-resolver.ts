@@ -41,7 +41,7 @@ export const localKey = (kind: IdentifierKind, value: string) => kind + ":" + va
 
 const CONCURRENCY = 3;
 /** Identifiers in one call: those the services take together, and fewer of those asked one by one */
-const CHUNK: Record<IdentifierKind, number> = { DOI: 50, PMID: 50, PMCID: 5, ISBN: 5 };
+const CHUNK: Record<IdentifierKind, number> = { DOI: 50, PMID: 50, PMCID: 5, ISBN: 5, URL: 1 };
 const MAX_CANDIDATES = 5;
 /** What an ISBN can name; chapters carry the ISBN of their book */
 const ISBN_TYPES = ["book", "thesis", "report"];
@@ -58,6 +58,8 @@ function isbnsOf(field: string | undefined): string[] {
 function carries(paper: PaperResult, kind: IdentifierKind, value: string): boolean {
   if (kind === "DOI") return sameDoi(paper.doi, value);
   if (kind === "PMID") return paper.pmid === value;
+  // What the page at the link says of itself, wherever the link leads
+  if (kind === "URL") return true;
   if (kind === "PMCID") return String(paper.pmcid ?? "").toUpperCase() === value;
   return ISBN_TYPES.includes(paper.itemType ?? "book") && isbnsOf(paper.isbn).includes(isbnsOf(value)[0]);
 }
@@ -120,7 +122,8 @@ function contextOf(text: string, id: ExtractedId, all: ExtractedId[]): string {
   const listed = /^\s*(?:[-*\u2022]|\[\d+\]|\d{1,3}[.)])\s/.test(text.slice(start, end));
   if (bare && !listed && start > 0) start = text.lastIndexOf("\n", start - 2) + 1;
   // With two identifiers on it, a line cannot be told to be about either
-  if (all.some(o => o !== id && o.kind === id.kind && o.start >= start && o.start < end)) return "";
+  // and a line with the link of a page is about that page
+  if (all.some(o => o !== id && (o.kind === id.kind || o.kind === "URL") && o.start >= start && o.start < end)) return "";
   return text.slice(start, end).replace(/https?:\/\/\S+/g, " ");
 }
 
@@ -369,6 +372,7 @@ export function startBulk(
       return doubt(entry, works, `This ${id.kind} is on records of works that differ`);
     }
     const paper = works[0];
+    if (paper.unverified) return doubt(entry, works, paper.unverified);
     if (deps.text && contradicts(contextOf(deps.text, entry.asked!, extraction.ids), paper)) {
       return doubt(entry, works, "The title next to this identifier is not the title of the record");
     }

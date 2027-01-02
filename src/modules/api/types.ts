@@ -43,6 +43,8 @@ export interface PaperResult {
   openalexId?: string;
   /** The records merged into this one may be of different works: nothing is ticked for the user */
   conflicting?: boolean;
+  /** Why the record must be checked before it is cited: nothing is ticked for the user */
+  unverified?: string;
   /** The title in the library, for display only; `title` can come from another record */
   shownTitle?: string;
   isbn?: string;

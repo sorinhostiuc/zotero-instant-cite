@@ -1,5 +1,6 @@
 import type { QueryType } from "../api/types";
 import { safeDecode, trimDoiTail } from "./doi";
+import { linkAlone } from "./link-text";
 
 interface QueryDetection {
   type: QueryType;
@@ -21,9 +22,8 @@ export function detectQueryType(raw: string): QueryDetection {
 
   // Web link: the page is read for its identifiers or translated by Zotero.
   // Checked after the DOI so doi.org links keep the direct DOI lookup.
-  if (/^(?:https?:\/\/|www\.)[^\s]+$/i.test(query)) {
-    return { type: "URL", value: /^www\./i.test(query) ? "https://" + query : query };
-  }
+  const link = linkAlone(query);
+  if (link) return { type: "URL", value: link };
 
   // ISBN-10/13, with or without hyphens and an "ISBN" label. The checksum
   // keeps other 10/13 digit numbers (phone numbers, case numbers) out.

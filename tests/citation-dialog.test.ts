@@ -277,6 +277,20 @@ describe("An automatic choice the user did not want", () => {
     expect(chosen(doc)).toEqual(["Beta", "Alpha", "Gamma"]);
   });
 
+  it("keeps a page when the next link contains its address, and replaces it when the link is corrected", async () => {
+    const page = (url: string, title = "Ghid") => ({ id: "web:" + url, title, url, itemType: "webpage" });
+    const { doc } = await open([]);
+    const [a, b, c] = ["https://site.ro/ghid", "https://site.ro/ghid/2", "https://site.ro"];
+    for (const link of [a, b, c]) {
+      (doc.getElementById("search-input") as any).value = "";
+      type(doc.getElementById("search-input"), "");
+      await go(doc, link, [page(link)]);
+    }
+    expect(chosen(doc)).toEqual(["Ghid", "Ghid", "Ghid"]);
+    type(doc.getElementById("search-input"), c + "/x");
+    expect(chosen(doc)).toEqual(["Ghid", "Ghid"]);
+  });
+
   it("leaves the user in the field being typed in", async () => {
     const { doc } = await open([{ id: 1 }]);
     const release = hold(); (doc.getElementById("search-input") as any).value = "beta"; press(doc);

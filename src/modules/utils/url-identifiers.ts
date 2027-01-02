@@ -66,12 +66,20 @@ export function identifiersFromURL(raw: string): UrlIdentifiers {
   return {};
 }
 
+/** The link without what newsletters, social networks and "link to highlight" add to it */
+export function withoutTracking(raw: string): string {
+  const [, address, search = "", hash = ""] = raw.match(/^([^?#]*)(\?[^#]*)?(#.*)?$/) ?? [];
+  if (!address) return raw;
+  const kept = search.slice(1).split("&").filter(p => p && !/^(?:utm_\w+|fbclid|gclid|dclid|msclkid|mc_[ce]id|igshid|yclid)(?:=|$)/i.test(p));
+  return address + (kept.length ? "?" + kept.join("&") : "") + hash.replace(/:~:text=.*$/, "").replace(/^#$/, "");
+}
+
 /**
  * The part of a link worth matching against stored Zotero URLs: scheme,
  * "www.", fragment and trailing slash vary between copies of the same link.
  */
 export function urlMatchKey(raw: string): string {
-  return raw.trim()
+  return withoutTracking(raw.trim())
     .replace(/^https?:\/\//i, "")
     .replace(/^www\./i, "")
     .replace(/#.*$/, "")

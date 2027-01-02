@@ -37,7 +37,7 @@ import { sameBook, sameDoi, titlesAgree } from "./utils/doi";
 import { otherEdition } from "./utils/deduplicator";
 import { detectQueryType, normalizeISBN } from "./utils/query-detector";
 import { comesFrom, pastedReference, splitLocator, type TypedLocator } from "./utils/typed-locator";
-import { identifiersFromURL } from "./utils/url-identifiers";
+import { identifiersFromURL, urlMatchKey } from "./utils/url-identifiers";
 import type { AdvancedFields, AdvancedItemType, SearchOptions, PaperResult } from "./api/types";
 
 /** The list mode of the window on screen */
@@ -2542,7 +2542,7 @@ function sameRecord(a: PaperResult, b: PaperResult): boolean {
       && (a.volume ?? "") === (b.volume ?? "");
 }
 
-/** The DOI, PMID, ISBN or OpenAlex ID a text stands for, or the one its link carries */
+/** The DOI, PMID, ISBN or OpenAlex ID a text stands for, or the one its link carries; for any other link only what tells it from the next */
 function identifierOf(text: string): { type?: "DOI" | "PMID" | "ISBN" | "OPENALEX_ID"; value: string; ref?: string } {
   let { type, value } = detectQueryType(text);
   if (type === "URL") {
@@ -2551,7 +2551,9 @@ function identifierOf(text: string): { type?: "DOI" | "PMID" | "ISBN" | "OPENALE
     else if (pmid) [type, value] = ["PMID", pmid];
     else if (openalexId) [type, value] = ["OPENALEX_ID", openalexId];
   }
-  if (type === "KEYWORD" || type === "URL") return { value };
+  // Words in common make no link a refinement of another: ".../a/b" is not ".../a" searched more closely
+  if (type === "URL") return { value, ref: "URL:" + urlMatchKey(value) };
+  if (type === "KEYWORD") return { value };
   return { type, value, ref: type + ":" + value.toLowerCase() };
 }
 
@@ -3311,6 +3313,8 @@ async function citeSelected(
   }
 
   const session = integrationIO;
+  // A closed window may tell of it only later: until then the session still looks open
+  const wanted = () => integrationIO === session && !win.closed;
   if (feedbackTimer) { clearTimeout(feedbackTimer); feedbackTimer = null; }
 
   // Visual feedback + block double-clicks
@@ -3363,7 +3367,7 @@ async function citeSelected(
         failed++;
         continue;
       }
-      if (integrationIO !== session) break; // Cancelled meanwhile: add no more papers
+      if (!wanted()) break; // Cancelled meanwhile: add no more papers
     }
     added.push({
       signature: citationPropsSignature(props),
@@ -3388,11 +3392,11 @@ async function citeSelected(
   Zotero.log("[InstantCite] Citation items: " + uniqueItems.length + " ids: " + uniqueItems.map(i => i.id).join(","));
 
   // Before the citation is sent, so that it shows the authors
-  await offerAuthors(win, fills, () => integrationIO === session);
+  await offerAuthors(win, fills, wanted);
 
   // Re-check integration state hasn't been cancelled during async addToZotero calls
   // and that no other citation has taken its place
-  if (integrationIO !== session || !integrationAcceptCb) {
+  if (!wanted() || !integrationAcceptCb) {
     Zotero.log("[InstantCite] WARNING: integration state cleared during async cite! Citation may not be inserted.");
     setCiteButton(doc, "Integration lost", { color: "#d32f2f" });
     return;

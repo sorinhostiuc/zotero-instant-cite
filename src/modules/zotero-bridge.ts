@@ -4,6 +4,7 @@ import { isbnForms } from "./utils/isbn";
 import { otherEdition } from "./utils/deduplicator";
 import { normalizeTitle, sameDoi, sameTitle, titleConflict, titlesAgree, volumeName } from "./utils/doi";
 import type { PaperResult } from "./api/types";
+import { urlMatchKey } from "./utils/url-identifiers";
 import { authorsCompatible, certainMatch, contradicts, factsOf, titleMatchIsSameWork } from "./utils/match";
 import { isAutoDownloadPDF } from "./preferences";
 import { translatorItemForSaving } from "./api/web-page";
@@ -418,8 +419,18 @@ function hasPDFAttachment(item: Zotero.Item): boolean {
   return false;
 }
 
+/** References to a page of a site: the address says which one is meant */
+const PAGE_TYPES = ["webpage", "blogPost", "forumPost"];
+
+const isPage = (paper: PaperResult) => PAGE_TYPES.includes(paper.zoteroJSON?.itemType) && !!paper.url;
+
+const sameAddress = (item: Zotero.Item, paper: PaperResult) =>
+  urlMatchKey(String(item.getField("url") || "")) === urlMatchKey(paper.url!);
+
 /** Same title is not the same work: authors, year, edition and identifiers decide. */
 function isDifferentWork(item: Zotero.Item, paper: PaperResult): boolean {
+  // "About us" and "Privacy" are titles of many pages, of one site as well
+  if (isPage(paper) && PAGE_TYPES.includes(item.itemType) && item.getField("url") && !sameAddress(item, paper)) return true;
   const own = factsOf(item);
   if (own.itemType === "book" && own.volume && paper.volume && volumeName(own.volume) !== volumeName(paper.volume)) return true;
   return !titleMatchIsSameWork(own,
@@ -497,6 +508,16 @@ export async function findExisting(paper: PaperResult, libraryID: number = Zoter
     // "contains" also finds longer PMIDs that start with this one
     const exact = new RegExp("PMID:\\s*" + paper.pmid + "(?!\\d)");
     const hit = regularItems(Zotero.Items.get(await s.search())).find(item => exact.test(item.getField("extra") as string));
+    if (hit) return hit;
+  }
+
+  // A page is known by its address, whatever its title was on the day it was saved
+  if (isPage(paper)) {
+    const s = new Zotero.Search();
+    (s as WritableSearch).libraryID = libraryID;
+    s.addCondition("url", "contains", urlMatchKey(paper.url!));
+    const hit = regularItems(Zotero.Items.get(await s.search()))
+      .find(item => PAGE_TYPES.includes(item.itemType) && sameAddress(item, paper));
     if (hit) return hit;
   }
 
